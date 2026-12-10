@@ -796,12 +796,11 @@ describe("the task manager page", () => {
     expect(document.body.textContent).toContain("Nenhuma tarefa com essa busca.");
   });
 
-  test("nothing at work: the calm state, and what ended today stays under it", async () => {
+  test("nothing at work and nothing ended: the calm state alone, no fold that opens on nothing", async () => {
     await open(seedState({ taskManager: { tasks: [], ended: [], activity: {} } }), "task-manager");
     expect(document.body.textContent).toContain("Nenhum agente trabalhando agora");
     expect(document.querySelector(".tm-chip")).toBeNull();
-    await click(screen().getByRole("button", { name: /Terminadas hoje/ }));
-    expect(document.body.textContent).toContain("Nada terminou hoje ainda.");
+    expect(screen().queryByRole("button", { name: /Terminadas hoje/ })).toBeNull();
   });
 
   test("Início's agents at work open it", async () => {
@@ -1721,9 +1720,11 @@ describe("why a task waits", () => {
       expect(row.dataset.look).toBe("flat");
       expect(row.querySelector(".tm-cell--name .tm-mark")).toBeNull();
     }
-    // A wait on you and work under way read apart: the waiting square, the orbit.
+    // A wait on you and work under way read apart: the waiting square; at work, the face leading the row wears its
+    // aura and no mark repeats it (ADR 0084 §26).
     expect(asks.querySelector(".tm-cell--state > .tm-mark .rq-wait")).not.toBeNull();
-    expect(works.querySelector(".tm-cell--state > .tm-mark .ac-pixspin")).not.toBeNull();
+    expect(works.querySelector(".tm-cell--state > .tm-mark")).toBeNull();
+    expect(works.querySelector(".tm-cell--name .ac-avatar--running")).not.toBeNull();
     const css = readFileSync(join(import.meta.dir, "../src/pages/task-manager.css"), "utf8");
     const narrow = css.slice(css.indexOf("@container tm (max-width: 760px)"));
     expect(narrow).toContain('.tm-row:not(.tm-row--agent, .tm-row--ended, [data-look="flat"]) > .tm-cell--state,');

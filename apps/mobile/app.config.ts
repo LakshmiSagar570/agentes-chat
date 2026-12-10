@@ -273,6 +273,19 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         enableBackgroundPlayback: true,
       },
     ],
+    [
+      // An agent's location request (ADR 0277): the point is read once, while the app is open, only when the person
+      // taps Share on the request. While in use only: no Always texts, no motion, no temporary full accuracy, no
+      // background location or location service on Android (the plugin's defaults leave those off).
+      "expo-location",
+      {
+        locationWhenInUsePermission: "To share your location with an agent, only when you tap Share on its request.",
+        locationAlwaysAndWhenInUsePermission: false,
+        locationAlwaysPermission: false,
+        motionUsagePermission: false,
+        locationFullAccuracyPermission: false,
+      },
+    ],
     // A video in the viewer goes on with the app away, in the system's controls (Now Playing, the media notification);
     // no picture in picture.
     ["expo-video", { supportsBackgroundPlayback: true, supportsPictureInPicture: false }],
@@ -280,6 +293,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // (`<bundle id>.ExpoWidgetsTarget`, in the app group `group.<bundle id>`) for the Live Activity the server starts,
     // updates and ends by push; `frequentUpdates` lets those pushes come as often as an agent moves on.
     ["expo-widgets", { enablePushNotifications: true, frequentUpdates: true }],
+    // The Apple Watch app and its complications (ADR 0279): two watchOS targets built from apps/mobile/watch, the app
+    // embedded in this one. The iPhone hands it the session (modules/watch-link).
+    "./plugins/with-watch-app",
     // The share extension reads as the app in the share sheet. Before expo-share-intent, so it runs once the
     // extension's files are written (a project's changes run from the last plugin to the first).
     "./plugins/with-share-extension-name",
@@ -322,6 +338,11 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   extra: {
     apiUrl,
     variant,
+    // The Xcode an iOS build was made with ("1620", "16C5032a"), for its error reports: expo-constants writes the
+    // config the app reads in one of the build's Xcode phases, where Xcode sets these; absent anywhere else.
+    ...(process.env.XCODE_VERSION_ACTUAL
+      ? { xcode: { version: process.env.XCODE_VERSION_ACTUAL, build: process.env.XCODE_PRODUCT_BUILD_VERSION } }
+      : {}),
     ...(projectId ? { eas: { projectId } } : {}),
   },
   runtimeVersion: { policy: "appVersion" },

@@ -41,6 +41,8 @@ export const STORED = {
   homeView: "home-view",
   /** Conversas' sector sections the person collapsed, in Setores (JSON list of section keys). */
   homeSectorsCollapsed: "home-sectors-collapsed",
+  /** Which of Conversas' parts show and in what order (JSON `HomeLayout`, Você › Personalizar Conversas); none: all. */
+  homeLayout: "home-layout",
   /** The Threads list's sections the person collapsed (JSON list). */
   threadsCollapsed: "threads-collapsed",
   /** Agentes' groups the person collapsed, in every workspace (JSON list of group ids). */
@@ -57,6 +59,8 @@ export const STORED = {
   outagesDismissed: "outages-dismissed",
   /** The last conversation opened in each workspace (JSON by workspace id): "Onde você parou" (ADR 0108). */
   lastPlace: "last-place",
+  /** The visits "Você estava em…" told on this phone, newest first (JSON list; `withTold`). */
+  toldPlaces: "told-places",
   /** Recent searches, newest first, per workspace (JSON by workspace id; ADR 0123). */
   searchRecent: "search-recent",
   /** Recent searches inside one conversation, newest first (JSON by `<workspace id>:<channel id>`). */
@@ -73,13 +77,22 @@ export const STORED = {
   stopSendTaught: "stop-send-taught",
   /** The workspaces last seen on a billing hold (JSON list of ids): one opened once its plan is on shows the moment. */
   planHeld: "plan-held",
+  /** Product analytics' tracker (`lib/analytics.ts`): this phone's visitor, its session and when it last did anything. */
+  analyticsVisitor: "analytics-visitor",
+  analyticsSession: "analytics-session",
+  analyticsSessionAt: "analytics-session-at",
+  /** The tracker's calls that didn't get through yet (JSON list). */
+  analyticsQueue: "analytics-queue",
+  /** The support chat's conversation token, with whose it is (`@agenteschat/client/lib/support-chat`). */
+  supportChat: "support-chat",
 } as const;
 
 /**
- * Kept in SecureStore: an invitation's token (anyone holding it can join) and a join request's key (it signs in once an
- * admin approves). Everything else here is a preference, or a list the person sees in the app.
+ * Kept in SecureStore: an invitation's token (anyone holding it can join), a join request's key (it signs in once an
+ * admin approves) and the support chat's token (it opens the person's support conversations). Everything else here
+ * is a preference, or a list the person sees in the app.
  */
-const SECRETS: ReadonlySet<string> = new Set([STORED.invite, STORED.joinAsked]);
+const SECRETS: ReadonlySet<string> = new Set([STORED.invite, STORED.joinAsked, STORED.supportChat]);
 
 /**
  * Opens an MMKV file, or null without the native module (the tests, which run on Bun; a build from before it): the

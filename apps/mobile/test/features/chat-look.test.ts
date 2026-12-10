@@ -134,8 +134,8 @@ describe("the rows follow the same choice as the web", () => {
     );
     expect(chat).toContain("const timer = setTimeout(revealLate, SHOW_LIST_MS);");
     expect(chat).toMatch(/const revealLate = useCallback\(\(\) => \{[^}]*revealList\(\);\s*\}, \[revealList\]\);/);
-    // Never over a message the screen was asked to open at.
-    expect(chat).toContain("!isThread && !focusId && opensAtLastRead(");
+    // Never over a message the screen was asked to open at, nor when asked for its end (`unreadOnOpening`).
+    expect(chat).toContain("readFrom.current = opensAtLastRead(org?.chatPrefs, unreadAtOpening)");
   });
 
   test("a DM whose sides say who spoke has no face: its bodies and quiet rows start at the rows' own padding", () => {
@@ -166,11 +166,6 @@ describe("the rows follow the same choice as the web", () => {
     expect(await read("chat/QuoteLine.tsx")).toContain(
       "look.faces ? WORDS_START[look.style] : rowBodyInset(look).left",
     );
-    // The agents' talk quoted on its own sits on the words' column, as a quote above a reply does; in bubbles, on the
-    // bubbles' own column and as wide as one (`plateInset`).
-    expect(await read("chat/MessageRow.tsx")).toContain(
-      "plateInset(look, aboveInset(look)), { marginTop: rhythm.turn }",
-    );
     expect(await read("chat/look.ts")).toContain("return { paddingLeft: body.left, paddingRight: body.right };");
     expect(chatScreenSource()).toContain("const quiet = quietInset(rowLook);");
     for (const file of [
@@ -197,7 +192,8 @@ describe("the rows follow the same choice as the web", () => {
   });
 
   test("Você opens Conversa, which saves on the server", async () => {
-    expect(await read("me/MeScreen.tsx")).toContain('onPress={() => open("/me/chat-look")}');
+    // From Você's Aparência.
+    expect(await read("me/AppearanceScreen.tsx")).toContain('onPress={push("/me/chat-look")}');
     const page = await read("me/ChatLookPage.tsx");
     expect(page).toContain("useSetChatPrefs(orgId)");
     expect(page).toContain("save(dm ? { dmStyle: s } : { channelStyle: s })");
@@ -241,7 +237,7 @@ describe("Tamanho do texto on the phone", () => {
   test("the system's text size still grows the words and the name, up to twice", async () => {
     expect(CHAT_TEXT_MAX_SCALE).toBe(2);
     const words = await read("chat/MessageText.tsx");
-    expect(words).toContain("const sized = small ? null : look.text;");
+    expect(words).toContain("const sized = small || card ? null : look.text;");
     expect(words).toContain("const fit = sized ? { maxFontSizeMultiplier: CHAT_TEXT_MAX_SCALE } : {};");
     // Outside a conversation (a task's text, a document) the page's own body, as before.
     expect(words).toContain("(sized ?? styles.line)");

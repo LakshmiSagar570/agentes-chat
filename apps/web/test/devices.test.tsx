@@ -11,6 +11,7 @@ import {
   SETUP_STALL_MS,
 } from "@agenteschat/client/lib/devices";
 import { act, cleanup, fireEvent, within } from "@testing-library/react";
+import { deviceTarget } from "@/components/devices/DeviceNotice";
 import { createFakeApi, ENG_ID, fakeDevicesOf, fakeMachinesOf } from "./fake-api";
 import { notification } from "./fakes/notifications";
 import { ANA, acmeDevices, acmeState, BUILD_PC, IMAC, IPHONE, LIA, MAC, ORG_ID, PIXEL, RUI } from "./fixtures/devices";
@@ -312,7 +313,7 @@ describe("Settings › Devices", () => {
     expect(screen().getByText("Busy · 9 running")).toBeTruthy();
     expect(
       screen().getByText(
-        "No room for another task right now: 1.4 GB of memory free. The next one starts when one ends.",
+        "No room for another task right now: 1.4 GB of memory free. Another can start once a running task ends or is canceled.",
       ),
     ).toBeTruthy();
     expect(screen().getByText("Automatic · 9 running · full for now")).toBeTruthy();
@@ -1276,7 +1277,7 @@ describe("A device's page", () => {
 
   test("an iPhone follows its Mac", async () => {
     await open(`/org/${ORG_ID}/settings/devices/phones/${IPHONE}`);
-    expect(document.querySelector(".settings-rows")?.textContent).toContain("Same as Sam's MacBook Pro");
+    expect(document.querySelector(".ac-setrows")?.textContent).toContain("Same as Sam's MacBook Pro");
   });
 
   test("a brought computer offline for a known cause: plain words, the command only under Technical details", async () => {
@@ -1352,6 +1353,42 @@ describe("A device's page", () => {
     expect(line?.textContent).toContain("Restarting… back in about 2 min");
     expect(document.body.textContent).toContain("Restarting");
     expect(document.body.textContent).toContain("It stopped answering, so we restarted it automatically.");
+    expect(document.body.textContent).toContain("Messages to its agents wait and go on by themselves when it's back.");
+    expect(line?.textContent).not.toMatch(/offline/i);
+    (globalThis as { geometrySnapshot?: () => void }).geometrySnapshot?.();
+  });
+
+  test("a brought computer just gone: Reconnecting on its row and page, back by itself, never offline", async () => {
+    const name = "Ana Beatriz Figueiredo's iMac Pro in the third floor design studio";
+    const reconnecting = (devices: NonNullable<ReturnType<typeof fakeDevicesOf.get>>) => {
+      const list = acmeDevices();
+      const imac = list.devices.find((d) => d.id === IMAC);
+      if (!imac) throw new Error("fixture");
+      const since = new Date(Date.now() - 20_000).toISOString();
+      const maintenance = {
+        kind: "reconnecting",
+        since,
+        eta: new Date(Date.now() + 100_000).toISOString(),
+        detail: null,
+        away: true,
+      };
+      imac.name = name;
+      imac.status = { kind: "moving", since, maintenance };
+      imac.maintenance = maintenance;
+      devices.set(list);
+    };
+    await open(`/org/${ORG_ID}/settings/devices`, reconnecting);
+    const row = [...document.querySelectorAll(".dv-row")].find((r) => r.textContent?.includes(name));
+    expect(row?.textContent).toContain("Reconnecting");
+    expect(row?.textContent).toContain("back in about 2 min");
+    expect(row?.textContent).not.toMatch(/offline/i);
+    (globalThis as { geometrySnapshot?: () => void }).geometrySnapshot?.();
+    cleanup();
+
+    await open(`/org/${ORG_ID}/settings/devices/${IMAC}`, reconnecting);
+    const line = document.querySelector(".dv-statusline__text");
+    expect(line?.textContent).toContain("Reconnecting… back in about 2 min");
+    expect(document.body.textContent).toContain("Its connection dropped for a moment. It comes back by itself.");
     expect(document.body.textContent).toContain("Messages to its agents wait and go on by themselves when it's back.");
     expect(line?.textContent).not.toMatch(/offline/i);
     (globalThis as { geometrySnapshot?: () => void }).geometrySnapshot?.();
@@ -1437,7 +1474,7 @@ describe("A device's page", () => {
     });
     const only = screen().getByRole("switch", { name: "Use only this computer's internet" });
     expect(only.getAttribute("aria-checked")).toBe("false");
-    expect(only.closest(".settings-row")?.classList.contains("settings-row--nested")).toBe(true);
+    expect(only.closest(".ac-setrow")?.classList.contains("ac-setrow--nested")).toBe(true);
     await click(only);
     await settle(4);
     expect(
@@ -1526,7 +1563,7 @@ describe("A device's page", () => {
 
   test("an admin turns every computer's help off for the workspace from the devices list", async () => {
     const { state } = await open(`/org/${ORG_ID}/settings/devices`);
-    const all = screen().getByRole("switch", { name: "Computers help when the team's is full or away" });
+    const all = screen().getByRole("switch", { name: "Computers help when the team's computer is full or away" });
     expect(all.getAttribute("aria-checked")).toBe("true");
     await click(all);
     await settle(4);
@@ -1647,6 +1684,42 @@ describe("In the chat and the inbox", () => {
     const read = document.querySelector(".ib-read") as HTMLElement;
     await click(within(read).getByRole("button", { name: "Allow once" }));
     expect(calls(state, "devices.decideAccess")[0]?.args).toEqual([ORG_ID, "ar-1", "once"]);
+    expect(document.body.textContent).toContain("Allowed once.");
+    expect(read.textContent).not.toContain("code session");
+  });
+
+  test("asked in a code session: who sees the phone, Allow for this session, still a yes once (ADR 0215 §18)", async () => {
+    const state = acmeState();
+    const asked = notification({
+      id: "n-dev",
+      kind: "device.access_request" as never,
+      waiting: true,
+      actors: [{ type: "agent", id: LIA }],
+      source: {
+        requestId: "ar-1",
+        phoneId: IPHONE,
+        label: "Sam's iPhone 16",
+        userId: RUI,
+        runId: "run-2",
+        codeSessionId: "cs-1",
+      } as never,
+      latest: { title: "Rui", text: "Record the checkout" },
+    });
+    state.notifications = [asked];
+    await open(`/org/${ORG_ID}/notifications`, undefined, state);
+    // The notice still opens the phone, not the session.
+    expect(deviceTarget(asked)).toBe(`phones/${IPHONE}`);
+    await click(document.querySelector('[data-n="n-dev"]') as HTMLElement);
+    const read = document.querySelector(".ib-read") as HTMLElement;
+    expect(read.textContent).toContain("Lia (for Rui) asks to use Sam's iPhone 16");
+    // Said above the decision, in the open item's own text style.
+    expect([...read.querySelectorAll(".ib-read__say")].map((p) => p.textContent)).toContain(
+      "It's for a code session: everyone in it, now or later, sees its screen while the session is open.",
+    );
+    expect(within(read).queryByRole("button", { name: "Allow once" })).toBeNull();
+    await click(within(read).getByRole("button", { name: "Allow for this session" }));
+    expect(calls(state, "devices.decideAccess")[0]?.args).toEqual([ORG_ID, "ar-1", "once"]);
+    expect(document.body.textContent).toContain("Allowed for this session.");
   });
 
   test("an agent waits for a folder on my computer: No from the inbox, never a yes", async () => {

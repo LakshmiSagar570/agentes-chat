@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { TFunction } from "i18next";
-import type { RunConsultation } from "../src/api/types";
+import type { RunConsultation, WorkView } from "../src/api/types";
 import {
-  asExchanges,
   consultAskedKey,
   consultBlocksNearEnd,
   consultChoiceKey,
@@ -14,15 +13,16 @@ import {
   consultLineTarget,
   consultNoticeFolds,
   consultPair,
+  consultReasonText,
+  consultRows,
   consultSeconds,
   consultsForLine,
-  EXCHANGE_GAP_MS,
-  exchangeIds,
   firstOfRun,
   foldsNotice,
   groupsByRun,
   handOffOf,
   pairItemOf,
+  placeConsults,
   relayedAnswers,
   shownConsultations,
 } from "../src/lib/consult-group";
@@ -67,9 +67,29 @@ describe("consultLineState", () => {
   });
   test("closed: answered (with words), failed, expired", () => {
     expect(consultLineState(q({ status: "answered", answer: "Up 6 bp" }), now)).toBe("answered");
-    expect(consultLineState(q({ status: "answered", answer: "  " }), now)).toBe("failed");
     expect(consultLineState(q({ status: "failed", answer: "no reply" }), now)).toBe("failed");
     expect(consultLineState(q({ status: "expired" }), now)).toBe("expired");
+  });
+  test("closed with no words for people: an answer kept from them is still an answer, never a failure", () => {
+    expect(consultLineState(q({ status: "answered", answer: null }), now)).toBe("answered");
+    expect(consultLineState(q({ status: "answered", answer: "  " }), now)).toBe("answered");
+  });
+  test("closed by its reason: a note delivered with nothing to answer, no reply, stopped, never started", () => {
+    const delivered = q({ kind: "note", status: "answered", answer: null, closeReason: "delivered" });
+    expect(consultLineState(delivered, now)).toBe("delivered");
+    expect(consultLineKey("delivered", delivered)).toBe("chat.consultation.delivered");
+    expect(consultLineState(q({ status: "failed", closeReason: "stopped" }), now)).toBe("stopped");
+    expect(consultLineState(q({ status: "failed", closeReason: "chain_stopped" }), now)).toBe("stopped");
+    expect(consultLineState(q({ status: "failed", closeReason: "never_started" }), now)).toBe("neverStarted");
+    expect(consultLineState(q({ status: "expired", closeReason: "never_started" }), now)).toBe("neverStarted");
+    expect(consultLineState(q({ status: "failed", closeReason: "waited_computer" }), now)).toBe("neverStarted");
+    expect(consultLineState(q({ status: "failed", closeReason: "run_failed" }), now)).toBe("failed");
+    expect(consultGroupSummary([delivered], now)).toMatchObject({ closed: 1, answered: 1, open: false });
+    // A hand-off or a question whose run ended without replying: its own state, neither delivered nor unfinished.
+    const silent = q({ kind: "note", status: "failed", answer: "no reply", closeReason: "no_reply" });
+    expect(consultLineState(silent, now)).toBe("noReply");
+    expect(consultLineKey("noReply", silent)).toBe("chat.consultation.noReply");
+    expect(consultGroupSummary([silent], now)).toMatchObject({ closed: 1, answered: 0, open: false });
   });
   test("open, its part done, on what it handed to other agents: still out, on no person", () => {
     expect(consultLineState(q({ waiting: "agents" }), now)).toBe("handedOn");
@@ -108,55 +128,16 @@ describe("groupsByRun", () => {
   });
 });
 
-describe("an exchange between two agents: one row, one conversation", () => {
-  // Lia asks Theo, Theo hands Lia a note while answering, Lia hands Theo a note into that same run: three asking runs.
-  const exchange = [
-    q({ id: "ask", runId: "r1", status: "answered", answer: "ok", answeredAt: iso(187) }),
-    q({
-      id: "back",
-      kind: "note",
-      runId: "r2",
-      agentId: "theo",
-      consultedAgentId: "lia",
-      status: "answered",
-      answer: "ok",
-      createdAt: iso(41),
-      answeredAt: iso(97),
-    }),
-    q({
-      id: "into",
-      kind: "note",
-      runId: "r3",
-      status: "answered",
-      answer: "ok",
-      createdAt: iso(55),
-      answeredAt: iso(187),
-    }),
-  ];
-
-  test("its questions draw on the first asking run's reply, with the whole exchange's time and the other face", () => {
-    const groups = groupsByRun(asExchanges(exchange));
-    expect([...groups.keys()]).toEqual(["r1"]);
-    expect(groups.get("r1")?.map((c) => c.id)).toEqual(["ask", "back", "into"]);
-    const pair = consultPair(groups.get("r1") ?? [], T0 + 300_000, "lia");
-    expect(pair?.faces).toEqual([{ agentId: "theo", off: false }]);
-    expect(pair?.seconds).toBe(187);
-  });
-
-  test("its row opens all of it, whichever question opens it", () => {
-    expect(exchangeIds(exchange, "into")).toEqual(["ask", "back", "into"]);
-    expect(exchangeIds(exchange, "missing")).toEqual(["missing"]);
-  });
-
-  test("another pair, or the same pair a while after it ended, is its own row", () => {
-    const later = q({ id: "later", runId: "r4", createdAt: iso(187 + EXCHANGE_GAP_MS / 1000 + 1) });
-    const others = q({ id: "others", runId: "r5", agentId: "lia", consultedAgentId: "rio", createdAt: iso(60) });
-    const groups = groupsByRun(asExchanges([...exchange, later, others]));
-    expect([...groups.keys()].sort()).toEqual(["r1", "r4", "r5"]);
-    // While one is still out, the next between the same two joins it.
-    const open = q({ id: "open", runId: "r6", createdAt: iso(1000) });
-    const joins = q({ id: "joins", runId: "r7", agentId: "theo", consultedAgentId: "lia", createdAt: iso(5000) });
-    expect(asExchanges([open, joins]).map((c) => c.runId)).toEqual(["r6", "r6"]);
+describe("consultRows", () => {
+  test("several agents asked at once share a row; a second question to one of them is another", () => {
+    const asks = [
+      q({ id: "a" }),
+      q({ id: "b", consultedAgentId: "rio" }),
+      q({ id: "c", kind: "note" }),
+      q({ id: "d", agentId: "iris" }),
+    ];
+    expect(consultRows(asks).map((r) => r.map((c) => c.id))).toEqual([["a", "b", "d"], ["c"]]);
+    expect(consultRows([])).toEqual([]);
   });
 });
 
@@ -415,6 +396,34 @@ describe("consultPair (the row before the reply)", () => {
     expect(consultPair([q({ waiting: "outage" })], now)?.word?.key).toBe("chat.consultPair.waitingProvider");
     expect(consultPair([q({ waiting: "agents" })], now)?.word?.key).toBe("chat.consultPair.handedOn");
   });
+  test("a note delivered with nothing to answer: 'entregue', its face lit, never 'não terminou'", () => {
+    const delivered = q({ kind: "note", status: "answered", closeReason: "delivered", answeredAt: iso(1) });
+    expect(consultPair([delivered], now)).toEqual({
+      faces: [{ agentId: "theo", off: false }],
+      opens: "q1",
+      word: { key: "chat.consultPair.delivered" },
+      tone: null,
+      seconds: 1,
+    });
+    // Beside an answer, both came back: the row has nothing to flag.
+    const answered = q({ id: "q2", consultedAgentId: "iris", status: "answered", answer: "Ok.", answeredAt: iso(9) });
+    expect(consultPair([delivered, answered], now)?.word).toBeNull();
+  });
+  test("closed without an answer, by how: stopped, never started, didn't finish, ended without replying", () => {
+    const one = (over: Partial<RunConsultation>) => consultPair([q({ kind: "note", ...over })], now);
+    expect(one({ status: "failed", closeReason: "stopped" })).toMatchObject({
+      word: { key: "chat.consultPair.stopped" },
+      tone: "bad",
+      faces: [{ agentId: "theo", off: true }],
+    });
+    expect(one({ status: "failed", closeReason: "waited_plan" })?.word?.key).toBe("chat.consultPair.neverStarted");
+    expect(one({ status: "failed", closeReason: "run_failed" })?.word?.key).toBe("chat.consultPair.notFinished");
+    expect(one({ status: "failed", closeReason: "no_reply" })).toMatchObject({
+      word: { key: "chat.consultPair.noReply" },
+      tone: "bad",
+      faces: [{ agentId: "theo", off: true }],
+    });
+  });
   test("unanswered: 'não respondeu' (a note: 'não terminou'), its face dimmed, no time", () => {
     expect(consultPair([q({ status: "expired" })], now)).toEqual({
       faces: [{ agentId: "theo", off: true }],
@@ -541,26 +550,44 @@ describe("a consulted agent's words its asker passes on (relayedAnswers)", () =>
     ...(meta ? { meta } : {}),
   });
   const relayOf = (rows: ReturnType<typeof row>[], list = [asked]) => {
-    const { relays, relayed } = relayedAnswers(rows, list);
-    return { relayed: [...relayed], relays: [...relays].map(([id, r]) => [id, r.message.id, r.consultation.id]) };
+    const { relays, relayed, standIns } = relayedAnswers(rows, list);
+    return {
+      relayed: [...relayed],
+      relays: [...relays].map(([id, r]) => [id, r.message.id, r.consultation.id]),
+      standIns: [...standIns].map(([id, c]) => [id, c.id]),
+    };
   };
 
   test("the asker's next message quotes them, and they take no row", () => {
     expect(relayOf([row("p", "ana", null), row("a", "atlas", "atlas-run"), row("t", "theo", "theo-run-2")])).toEqual({
       relayed: ["a"],
       relays: [["t", "a", "q1"]],
+      standIns: [],
     });
   });
 
-  test("until the asker writes, or with it farther than a few rows, they keep their row", () => {
-    expect(relayOf([row("p", "ana", null), row("a", "atlas", "atlas-run")]).relayed).toEqual([]);
+  test("until the asker writes, or with it farther than a few rows, the question's pair row stands in for them", () => {
+    expect(relayOf([row("p", "ana", null), row("a", "atlas", "atlas-run")])).toEqual({
+      relayed: ["a"],
+      relays: [],
+      standIns: [["a", "q1"]],
+    });
     const far = [
       row("a", "atlas", "atlas-run"),
       row("p1", "ana", null),
       row("p2", "ana", null),
       row("p3", "ana", null),
     ];
-    expect(relayOf([...far, row("t", "theo", "theo-run")]).relayed).toEqual([]);
+    expect(relayOf([...far, row("t", "theo", "theo-run")])).toEqual({
+      relayed: ["a"],
+      relays: [],
+      standIns: [["a", "q1"]],
+    });
+  });
+
+  test("one pair row per question: its later words draw nothing", () => {
+    const rows = [row("a1", "atlas", "atlas-run"), row("p", "ana", null), row("a2", "atlas", "atlas-run")];
+    expect(relayOf(rows)).toEqual({ relayed: ["a1", "a2"], relays: [], standIns: [["a1", "q1"]] });
   });
 
   test("what the consulted run posts for the person stays: a request, a file, a card", () => {
@@ -581,6 +608,165 @@ describe("a consulted agent's words its asker passes on (relayedAnswers)", () =>
     expect(relayOf([row("a1", "atlas", "atlas-run"), row("a2", "atlas", "atlas-run"), row("t", "theo", "r")])).toEqual({
       relayed: ["a1", "a2"],
       relays: [["t", "a2", "q1"]],
+      standIns: [],
     });
+  });
+});
+
+describe("one question or hand-off is one row (placeConsults)", () => {
+  type Row = Parameters<typeof placeConsults>[0][number];
+  const row = (id: string, who: string, runId: string | null, more: Partial<Row> = {}): Row => ({
+    id,
+    author: { type: who === "ana" ? "person" : "agent", id: who },
+    agentRunId: runId,
+    body: "words",
+    ...more,
+  });
+  const chat = (n: number) => Array.from({ length: n }, (_, i) => row(`p${i}`, "ana", null));
+  const ask = (over: Partial<RunConsultation> = {}) =>
+    q({ id: "q1", runId: "lodi", agentId: "lodi", consultedAgentId: "atlas", consultedRunId: "atlas-run", ...over });
+  const work = (id = "q1", over: Partial<WorkView> = {}) =>
+    ({
+      id: `w-${id}`,
+      status: "live",
+      resultMessageId: null,
+      askerRunId: "lodi",
+      handedBy: { agentId: "lodi", consultationId: id },
+      ...over,
+    }) as WorkView;
+  const notice = (id: string, consultationId = "q1") =>
+    row(id, "lodi", null, { meta: { notice: { kind: "consult_reply", text: "…", refs: { consultationId } } } });
+  const answered = { status: "answered", answer: "ok", answeredAt: iso(80) } as const;
+
+  /** Every row each question draws: on its work's line, in its asking run's pair row, or where a sign of it landed. */
+  const drawn = (rows: Row[], list: RunConsultation[], anchor: "first" | "last" = "last", live?: Set<string>) => {
+    const places = placeConsults(rows, list, live, anchor);
+    const out: string[] = [];
+    for (const [at, works] of places.works) for (const w of works) out.push(`${at} work ${w.handedBy?.consultationId}`);
+    for (const c of list) {
+      const own = rows.filter((r) => r.agentRunId === c.runId);
+      const home = anchor === "first" ? own[0] : own.at(-1);
+      if (home && !live?.has(c.runId) && !places.elsewhere.has(c.id)) out.push(`${home.id} pair ${c.id}`);
+    }
+    for (const [at, c] of places.standIns) out.push(`${at} landed ${c.id}`);
+    for (const [at, f] of places.folds) if (f.fold !== "hide") out.push(`${at} landed`);
+    return out.sort();
+  };
+
+  for (const anchor of ["first", "last"] as const)
+    test(`one ask_agent inside background work: one row, the helper's work, whichever message carries it (${anchor})`, () => {
+      // The card, the asker's update in its thread, and the helper's two updates there.
+      const thread = (onRoot: boolean) => [
+        row("card", "lodi", "lodi", onRoot ? { handedWorks: [work()] } : {}),
+        row("u1", "atlas", "atlas-run"),
+        row("note", "lodi", "lodi", onRoot ? {} : { handedWorks: [work()] }),
+        row("u2", "atlas", "atlas-run"),
+      ];
+      expect(drawn(thread(true), [ask()], anchor)).toEqual(["note work q1"]);
+      expect(drawn(thread(false), [ask()], anchor)).toEqual(["note work q1"]);
+      // The asker still at work in that thread, and once the answer's notice came.
+      expect(drawn(thread(true), [ask()], anchor, new Set(["lodi"]))).toEqual(["note work q1"]);
+      expect(drawn([...thread(true), notice("n")], [ask(answered)], anchor)).toEqual(["note work q1"]);
+    });
+
+  test("before its helper moves it to the background, and outside background work: the pair row alone", () => {
+    expect(drawn([row("card", "lodi", "lodi")], [ask()])).toEqual(["card pair q1"]);
+    expect(drawn([row("card", "lodi", "lodi"), row("u1", "atlas", "atlas-run")], [ask()])).toEqual(["card pair q1"]);
+    expect(drawn([row("r", "lodi", "lodi"), ...chat(6), row("u1", "atlas", "atlas-run")], [ask()])).toEqual([
+      "r pair q1",
+    ]);
+  });
+
+  test("two pages that each carry the work draw it once", () => {
+    const rows = [
+      row("old", "lodi", "lodi", { handedWorks: [work()] }),
+      ...chat(1),
+      row("new", "lodi", "lodi", { handedWorks: [work()] }),
+    ];
+    expect(drawn(rows, [ask()])).toEqual(["new work q1"]);
+  });
+
+  test("an answer far below its question moves the row there, words and notice together", () => {
+    const list = [ask(answered)];
+    expect(drawn([row("r", "lodi", "lodi"), ...chat(4), notice("n")], list)).toEqual(["n landed"]);
+    const both = [row("r", "lodi", "lodi"), ...chat(4), row("u", "atlas", "atlas-run"), notice("n")];
+    expect(drawn(both, list)).toEqual(["n landed"]);
+    expect(drawn(both.slice(0, -1), list)).toEqual(["u landed q1"]);
+    expect(drawn([row("r", "lodi", "lodi"), notice("n")], list)).toEqual(["r pair q1"]);
+  });
+
+  test("handed work that reported far below: its row is where the report landed; a failed one stays", () => {
+    const done = (over: Partial<WorkView> = {}) => [
+      row("r", "lodi", "lodi", { handedWorks: [work("q1", { status: "done", resultMessageId: "end", ...over })] }),
+      ...chat(4),
+      row("end", "atlas", "atlas-run"),
+      notice("n"),
+    ];
+    const list = [ask({ ...answered, kind: "note" })];
+    expect(drawn(done(), list)).toEqual(["end landed q1"]);
+    expect(drawn(done({ status: "failed" }), list)).toEqual(["r work q1"]);
+  });
+
+  test("the asking reply isn't here: the first sign of it, once", () => {
+    expect(
+      drawn([row("u1", "atlas", "atlas-run"), row("u2", "atlas", "atlas-run"), notice("n")], [ask(answered)]),
+    ).toEqual(["u1 landed q1"]);
+    // Older than the list goes back, its reply names it.
+    const named = row("r", "lodi", "lodi", {
+      meta: {
+        consulted: [{ agentId: "atlas", consultationId: "q1", status: "answered", question: "?", answer: "ok" }],
+      },
+    });
+    expect(drawn([named, notice("n")], [])).toEqual([]);
+  });
+
+  test("two real asks to the same agent stay two", () => {
+    const list = [ask(), ask({ id: "q2", consultedRunId: "atlas-run-2" })];
+    const rows = (works: WorkView[]) => [row("r", "lodi", "lodi", { handedWorks: works })];
+    expect(drawn(rows([]), list)).toEqual(["r pair q1", "r pair q2"]);
+    expect(drawn(rows([work("q1"), work("q2")]), list)).toEqual(["r work q1", "r work q2"]);
+    expect(drawn(rows([work("q1")]), list)).toEqual(["r pair q2", "r work q1"]);
+    // Asked again a minute after the answer, from the next turn: on that turn's reply, not the first one's.
+    const again = [ask(answered), ask({ id: "q2", runId: "lodi-2", createdAt: iso(140) })];
+    expect(drawn([row("r", "lodi", "lodi"), row("r2", "lodi", "lodi-2")], again)).toEqual(["r pair q1", "r2 pair q2"]);
+  });
+
+  test("a helper that asks another: its own hand-off never draws the first one again", () => {
+    const rows = [
+      row("card", "lodi", "lodi", { handedWorks: [work()] }),
+      row("u1", "atlas", "atlas-run", { handedWorks: [work("nested", { askerRunId: "atlas-run" })] }),
+    ];
+    const { works, relayed } = placeConsults(rows, [ask({ waiting: "agents" })]);
+    expect([...works].filter(([at]) => !relayed.has(at)).map(([at, w]) => [at, w.length])).toEqual([["card", 1]]);
+  });
+
+  test("a hand-off a reach line shows is that line's", () => {
+    const meta = { reach: [{ agentId: "atlas", handle: "atlas", reason: "not_in_channel", consultationId: "q1" }] };
+    const rows = [row("r", "lodi", "lodi", { meta, handedWorks: [work()] }), ...chat(5), notice("n")];
+    expect(drawn(rows, [ask(answered)])).toEqual([]);
+  });
+});
+
+describe("consultReasonText (why one came back with nothing)", () => {
+  const t = ((key: string, values?: Record<string, unknown>) =>
+    values ? `${key} ${JSON.stringify(values)}` : key) as unknown as TFunction;
+  test("the run's own failure in the reader's words, and the way out: talk to the agent that asked", () => {
+    expect(consultReasonText(t, { closeReason: "run_failed", failure: { errorCode: "run.no_ai" } }, "Dev")).toBe(
+      `chat.consultReason.again {"why":"agentPage.activity.errors.no_ai {\\"defaultValue\\":\\"\\"}","name":"Dev"}`,
+    );
+    expect(consultReasonText(t, { closeReason: "waited_computer", failure: null }, "Dev")).toContain(
+      "chat.consultReason.waitedComputer",
+    );
+    expect(consultReasonText(t, { closeReason: "never_started", failure: null }, "Dev")).toContain(
+      "chat.consultReason.neverStarted",
+    );
+  });
+  test("a person's stop says so, with no way out to try again; delivered and unknown say nothing", () => {
+    expect(consultReasonText(t, { closeReason: "stopped", failure: null }, "Dev")).toBe("chat.consultReason.stopped");
+    expect(consultReasonText(t, { closeReason: "chain_stopped", failure: null }, "Dev")).toBe(
+      "chat.consultReason.chainStopped",
+    );
+    expect(consultReasonText(t, { closeReason: "delivered", failure: null }, "Dev")).toBeNull();
+    expect(consultReasonText(t, { closeReason: null, failure: null }, "Dev")).toBeNull();
   });
 });

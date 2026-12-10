@@ -2,7 +2,10 @@ import { DropdownMenu } from "radix-ui";
 import { type ReactNode, useEffect, useState } from "react";
 import { cx } from "../cx";
 import { EDGE_ROOM } from "../floating";
+import { PHONE_QUERY, useMatchMedia, useSideWithRoom } from "../hooks/useMatchMedia";
 import { Icon, type IconName } from "../icons/Icon";
+import { Button } from "./Button";
+import { useKitWords } from "./KitWords";
 
 /** Dropdown menu (Radix DropdownMenu: arrow keys, typeahead, Esc, focus return). */
 export function Menu({
@@ -24,6 +27,7 @@ export function Menu({
   /** Once it has closed, just before focus goes back to the trigger. */
   onClosed?: () => void;
 }) {
+  const placed = useSideWithRoom(side);
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild>{trigger}</DropdownMenu.Trigger>
@@ -31,7 +35,7 @@ export function Menu({
         <DropdownMenu.Content
           className={cx("ac-menu ac-menu--dropdown", className)}
           align={align}
-          side={side}
+          side={placed}
           sideOffset={4}
           collisionPadding={EDGE_ROOM}
           aria-label={label}
@@ -45,6 +49,70 @@ export function Menu({
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
+  );
+}
+
+/**
+ * The ⋯ of a row, a card or a head: a 32 ghost icon trigger at the end of its line, its menu aligned to the trigger's
+ * end (`align="start"` for a trigger at the start of its line, so the menu opens over what it acts on). Long lists of
+ * choices inside go in a `MenuSub` ("Department ▸").
+ */
+export function MoreMenu({
+  label,
+  children,
+  disabled,
+  loading,
+  plain,
+  tabIndex,
+  title,
+  className,
+  side,
+  align = "end",
+  onClosed,
+}: {
+  /** The trigger's and the menu's name ("Actions for Ada"); "More options" in the person's language by default. */
+  label?: string;
+  /** The trigger's hover words when shorter than its name ("More actions" for "More actions: Fix the link"). */
+  title?: string;
+  children: ReactNode;
+  disabled?: boolean;
+  /** What one of its entries started is still running (the trigger keeps its size). */
+  loading?: boolean;
+  /** A bordered trigger at the size of the plain buttons beside it (a details pane's actions). */
+  plain?: boolean;
+  /** -1 in a list whose rows take the keys (a slide rail): the row reaches it, Tab skips it. */
+  tabIndex?: number;
+  /** On the trigger (a row's place for it). */
+  className?: string;
+  side?: "top" | "bottom" | "left" | "right";
+  align?: "start" | "end";
+  onClosed?: () => void;
+}) {
+  const words = useKitWords();
+  const name = label ?? words.more;
+  return (
+    <Menu
+      align={align}
+      side={side}
+      label={name}
+      onClosed={onClosed}
+      trigger={
+        <Button
+          variant={plain ? undefined : "ghost"}
+          size={plain ? undefined : "sm"}
+          iconOnly
+          icon="more"
+          className={cx("ac-more", className)}
+          disabled={disabled}
+          loading={loading}
+          tabIndex={tabIndex}
+          aria-label={name}
+          title={title ?? name}
+        />
+      }
+    >
+      {children}
+    </Menu>
   );
 }
 
@@ -146,8 +214,31 @@ export function MenuRadioGroup({
   );
 }
 
-/** An item that opens a menu of its own beside it (→, Enter or the pointer). ← goes back to the item. */
+/**
+ * An item that opens a menu of its own beside it (→, Enter or the pointer). ← goes back to the item. A phone has no
+ * room beside a menu: there the item unfolds its choices under it, in the same menu.
+ */
 export function MenuSub({ icon, label, children }: { icon?: IconName; label: ReactNode; children: ReactNode }) {
+  const phone = useMatchMedia(PHONE_QUERY);
+  const [open, setOpen] = useState(false);
+  if (phone)
+    return (
+      <DropdownMenu.Group>
+        <DropdownMenu.Item
+          className="ac-menu__item"
+          aria-expanded={open}
+          onSelect={(e) => {
+            e.preventDefault();
+            setOpen(!open);
+          }}
+        >
+          {icon && <Icon name={icon} />}
+          <span className="ac-menu__label">{label}</span>
+          <Icon name={open ? "chevronDown" : "chevronRight"} size={16} className="ac-menu__chevron" />
+        </DropdownMenu.Item>
+        {open && children}
+      </DropdownMenu.Group>
+    );
   return (
     <DropdownMenu.Sub>
       <DropdownMenu.SubTrigger className="ac-menu__item">

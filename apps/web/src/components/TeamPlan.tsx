@@ -349,7 +349,7 @@ export function TeamPlanCardView({ message, card }: { message: Message; card: Te
           time: card.decidedAt ? whenAt(t, i18n.language, card.decidedAt) : undefined,
           action:
             undoable || landing ? (
-              <span className="rq__answer-acts">
+              <span className="ac-acts">
                 {undoable && (
                   <Button
                     size="sm"
@@ -659,7 +659,6 @@ function AdjustDialog({
       title={t("teamPlan.adjust.title", { name: agent.name })}
       closeLabel={t("common.close")}
       unsaved={unsaved}
-      width={560}
       leading={<AgentAvatar name={v.name || agent.name} appearance={lookOf(agent)} size="md" />}
     >
       <form
@@ -722,7 +721,7 @@ export function TeamMapDialog({ plan, open, onClose }: { plan: TeamPlan; open: b
       onOpenChange={(o) => !o && onClose()}
       title={t(modeKey(org, "teamPlan.map.title"))}
       closeLabel={t("common.close")}
-      width={960}
+      size="lg"
     >
       <DialogBody className="tp-map">
         <section className="tp-map__people" aria-label={t("teamPlan.map.people")}>
@@ -767,10 +766,16 @@ export function TeamMapDialog({ plan, open, onClose }: { plan: TeamPlan; open: b
           ))}
         </div>
         {plan.weekly && lodi && (
-          <p className="tp-map__lodi ac-iconline">
-            <AgentAvatar agentId={lodi.id} name={lodi.name} size="sm" />
-            <span>{t("teamPlan.map.reviewer", { name: lodi.name })}</span>
-          </p>
+          <div className="tp-map__agent tp-map__lodi">
+            <span className="ac-iconline">
+              <AgentAvatar agentId={lodi.id} name={lodi.name} size="sm" />
+              <span>{t("teamPlan.map.reviewer", { name: lodi.name })}</span>
+            </span>
+            <span className="small ac-iconline">
+              <Icon name="routines" size={14} />
+              <span>{proposedRoutineWhen(t, i18n.language, plan.weekly)}</span>
+            </span>
+          </div>
         )}
         {plan.approvals && (
           <p className="tp-note ac-iconline">
@@ -840,7 +845,7 @@ export function TeamTemplatesDialog({
         held ? t(modeKey(org, "teamPlan.templates.heldLead")) : t(modeKey(org, "teamPlan.templates.lead"), { name })
       }
       closeLabel={t("common.close")}
-      width={1040}
+      size="lg"
     >
       <Locked when={use.isPending}>
         <DialogBody>

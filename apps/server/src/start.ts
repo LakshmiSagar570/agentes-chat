@@ -26,6 +26,7 @@ import {
   createPostgresPubSub,
   createPostgresRateLimiter,
   createPostgresSearchResolver,
+  createProductAnalyticsSender,
   createRelayPushSender,
   createS3BlobStore,
   createSmtpEmailSender,
@@ -40,7 +41,14 @@ import {
   postgresJsNotifier,
   type WebPushSender,
 } from "@agenteschat/adapters";
-import { type Config, ConfigError, composioAuthConfigs, loadConfig, redactConfig } from "@agenteschat/config";
+import {
+  type Config,
+  ConfigError,
+  composioAuthConfigs,
+  loadConfig,
+  productAnalyticsOf,
+  redactConfig,
+} from "@agenteschat/config";
 import {
   createDatabase,
   type Database,
@@ -58,6 +66,7 @@ import {
   composioUsageHook,
   createGifKey,
   createLocalKeyWrapper,
+  createSiteIcons,
   defaultEmailFrom,
   drainLocalRuns,
   EMAIL_PICTURES,
@@ -65,6 +74,7 @@ import {
   enableAccountContacts,
   enableCaches,
   enableOperatorEvents,
+  enableProductEvents,
   enableSvgRasterizer,
   ensureRightHands,
   friendlyMachineNames,
@@ -88,11 +98,13 @@ import {
   STARTUP_RAMP_MS,
   SURFACE_PREFIX,
   serverLending,
+  setApprovalWording,
   setFontsDir,
   setMessageLinkBase,
   setRestrictionNotices,
   setScreenJudgments,
   setServerLending,
+  setServerStartedAt,
   setSurface,
   setWakeAtRunStart,
   setWorkspaceComputers,
@@ -106,6 +118,7 @@ import {
 import { type AgentesModule, type Edition, type ModuleContext, resolveAdapters } from "@agenteschat/modules";
 import { createModelProviders, enableOpenRouterModels } from "@agenteschat/providers";
 import { createApp } from "./app";
+import { approvalWording } from "./approval-words";
 import { createAuth } from "./auth";
 import { clientVitals } from "./client-vitals";
 import { buildEngine } from "./engine";
@@ -118,6 +131,7 @@ import { nativeHostGuard } from "./http/native-hosts";
 import { watchLoad } from "./load-shed";
 import { createLogger, type Logger } from "./logger";
 import { OPERATOR_API_PREFIX, serveOperatorApi } from "./operator/app";
+import { watchPool } from "./pool-watch";
 import { watchProcessHealth } from "./process-health";
 import { apnsKeyGaps, directPushSenders, phonePushMode, relayServeSender } from "./push-senders";
 import { createLiveSockets } from "./realtime/live";
@@ -169,6 +183,8 @@ export function applyBootSwitches(config: Config, log?: Logger) {
   // The operator API's events feed records only while that API is on (ADR 0056).
   enableOperatorEvents(Boolean(config.OPERATOR_API_TOKEN));
   setSurface(surfaceFromConfig(config));
+  // What the server itself says of an approval (a push, an outside chat surface) reads as the apps' cards do.
+  setApprovalWording(approvalWording);
   // Where each workspace gets its own computer, the computers people bring are targets, never agents' homes.
   setWorkspaceComputers(config.MACHINE_PROVISIONING === "external");
   setWakeAtRunStart(config.WAKE_AT_RUN_START);
@@ -251,6 +267,11 @@ async function boot(
     url: config.DATABASE_URL,
     poolMax: config.DATABASE_POOL_MAX,
     applicationName: `agentes:${config.SERVER_ROLE}:${hostname()}`,
+    timeouts: {
+      statementMs: config.DATABASE_STATEMENT_TIMEOUT_MS,
+      lockMs: config.DATABASE_LOCK_TIMEOUT_MS,
+      idleInTransactionMs: config.DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS,
+    },
   });
   await prepareDatabase(database, log, config.RUN_MIGRATIONS_ON_BOOT);
   // Best effort: a replica that boots before the migrations ran (RUN_MIGRATIONS_ON_BOOT=false) still starts.
@@ -344,6 +365,8 @@ async function boot(
         source,
       ]),
     ),
+    // Product analytics' collector (ADR 0274): the apps' events and the workspaces' own, only with `ANALYTICS_API_URL`.
+    productAnalytics: createProductAnalyticsSender(productAnalyticsOf(config)),
   };
   log.info("platform file storage", { kind: defaults.platformBlobs.kind });
   log.info("transactional email", { sender: defaults.email.id });
@@ -440,12 +463,15 @@ async function boot(
     log.warn("OUTBOUND_ALLOW_HOSTS and OUTBOUND_ALLOW_CIDRS are ignored on agentes.chat Cloud");
   // Per-process caches for agent/org/channel config, scopes, connections, credential rows (30 s TTL).
   enableCaches();
+  setServerStartedAt();
   // A write in any process (the app, a worker) clears what every process cached of it.
   shareCacheInvalidations(adapters.pubsub);
   // OpenRouter's public model list (ADR 0087): read only while a workspace has an OpenRouter key.
   enableOpenRouterModels(fetch);
   applyBootSwitches(config, log);
   enableAccountContacts(config.PUBLIC_URL, adapters.email);
+  // Product analytics: queued only with a collector to send it to.
+  enableProductEvents(Boolean(adapters.productAnalytics));
   if (config.OPERATOR_API_TOKEN) {
     // Before the API serves a page: a caller restarting after a restore must find these rows first.
     const adopted = await adoptRestoredOperatorEvents(database.db);
@@ -470,7 +496,10 @@ async function boot(
   if (missing.length > 0) {
     log.warn("emails' pictures not found: they won't show", { dir: join(webDir, "email"), missing });
   }
+  // Websites' icons (ADR 0278 §9): one memory for the routes, the messages and the daily look.
+  const siteIcons = createSiteIcons({ db: database.db, log });
   const engine = buildEngine({
+    siteIcons,
     db: database.db,
     config,
     adapters,
@@ -607,6 +636,7 @@ async function boot(
     quickSlots: config.OUTBOX_QUICK_SLOTS,
     // The runs a restart left waiting start over a minute, the starting long slots in their first 10 seconds.
     startupRamp: { perSecond: Math.max(1, Math.ceil(slots.long / 10)), forMs: STARTUP_RAMP_MS },
+    ...(config.OUTBOX_MAX_PER_WORKSPACE && { maxPerWorkspace: config.OUTBOX_MAX_PER_WORKSPACE }),
     ...(worker && { skipKinds: APP_JOB_KINDS }),
     // The built-in database is one process's, on one computer: its slots stay where they start.
     ...(database.client && {
@@ -632,12 +662,27 @@ async function boot(
     artifacts: engine.artifacts,
     feedbackFiles: { db: database.db, blobs: adapters.platformBlobs },
     voice: engine.voice,
+    siteIcons,
     approvalDigest: { publicUrl: config.PUBLIC_URL, afterHours: config.APPROVAL_REMINDER_HOURS },
     mail: { deps: engine.mail, pollSeconds: config.MAIL_POLL_SECONDS },
     connectors: engine.connectorDeps,
+    github: {
+      db: database.db,
+      github: engine.githubAccess,
+      publicUrl: config.PUBLIC_URL,
+      connectors: engine.connectorDeps,
+    },
     browserLive: engine.browserLive,
     desktops: engine.desktops,
     machines: engine.machineHub,
+    plugins: {
+      db: database.db,
+      pubsub: adapters.pubsub,
+      machines: engine.machineHub,
+      vault: engine.vault,
+      connectors: engine.connectorDeps,
+      publicUrl: config.PUBLIC_URL,
+    },
     ...(config.OPS_REPORT_EMAIL?.length
       ? { opsReport: { to: config.OPS_REPORT_EMAIL, publicUrl: config.PUBLIC_URL } }
       : {}),
@@ -682,6 +727,7 @@ async function boot(
     adapters,
     wakeWorkers: workers.wakeAll,
     extras: {
+      siteIcons,
       embed: engine.gateway.embed,
       storage: engine.storage,
       artifacts: engine.artifacts,
@@ -784,6 +830,15 @@ async function boot(
     url: `http://${config.HOST}:${config.PORT}`,
   });
   const eventLoopLag = watchEventLoopLag(log);
+  // The built-in database has no pool to get stuck.
+  const poolWatch = database.client
+    ? watchPool({
+        ping: database.ping,
+        probe: database.probe,
+        log,
+        exit: () => void log.flush(EXIT_FLUSH_MS).finally(() => process.exit(1)),
+      })
+    : null;
   const processHealth = watchProcessHealth({
     db: database.db,
     log,
@@ -843,6 +898,7 @@ async function boot(
     // promise resolves only once every socket is closed, and browser tabs never close theirs.
     telemetry?.stop();
     load?.stop();
+    poolWatch?.stop();
     processHealth.stop();
     void server?.stop();
     void operator?.stop();

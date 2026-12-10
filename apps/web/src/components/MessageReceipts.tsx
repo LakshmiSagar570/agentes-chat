@@ -11,7 +11,7 @@ import {
   useReactions,
   useSteerState,
 } from "@agenteschat/client";
-import { errorText, runFailureLine } from "@agenteschat/client/lib/errors";
+import { errorText, runFailureParts } from "@agenteschat/client/lib/errors";
 import { joinNames, sentAtLine } from "@agenteschat/client/lib/format";
 import { agentGrammar } from "@agenteschat/client/lib/grammar";
 import { mayConnectAi, noAiReceiptLine, plansNotYoursOf } from "@agenteschat/client/lib/no-ai";
@@ -22,11 +22,13 @@ import { AvatarStack, HintLine, Icon, type IconName, PixelSpinner, Popover } fro
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ActorAvatar, AgentAvatar } from "@/components/AgentAvatar";
+import { brainLinkFor, useAgentBrainOpener, useAnswerOnceConnected } from "@/components/agent-brain-opener";
 import { usePlanHold } from "@/components/ai/plan-hold";
 import { useOpenBilling } from "@/components/BillingLinkButton";
 import { FanOutStrip } from "@/components/ComputerQueue";
 import { useConnectAi } from "@/components/connect-ai-context";
 import { HelpLink } from "@/components/HelpLink";
+import { FailedRunFix, useFailedRunFix } from "@/components/NoAi";
 import { ReportProblem, useProblemReports } from "@/components/ReportProblem";
 import { useDirectory } from "@/hooks/useDirectory";
 import { STORAGE_KEYS, sessionStore } from "@/lib/storage";
@@ -161,12 +163,18 @@ export function MessageReceipts({ message, part }: { message: Message; part: "ch
   const view = receiptView(receipt);
   const status = view.status;
   const aiStatus = useAiStatus(org.id, status?.kind === "no_ai").data;
-  // One agent failed: while its failed row is in the conversation the row says why; once it's closed (its ×, a
-  // reload), this line does.
+  // The one agent with no AI it waited on: Connect opens that agent's "Who thinks", and the message is answered once it
+  // thinks.
+  const only = status?.kind === "no_ai" && status.agents.length === 1 ? status.agents[0] : undefined;
+  const brainOf = useAgentBrainOpener();
+  useAnswerOnceConnected(message.id, only);
+  // One agent failed: this line says why, live and after a reload alike (its run's row says nothing of it then,
+  // `failureSaidUnder`), and offers the fix to who can make it.
   const failedAgent = status?.kind === "failed" && status.agents.length === 1 ? status.agents[0] : undefined;
   const failedRun = failedAgent ? receipt?.runOf?.[failedAgent] : undefined;
+  const failure = failedAgent ? receipt?.failures?.[failedAgent] : undefined;
+  const fixes = useFailedRunFix(failure?.code, failedAgent) !== null;
   const reports = useProblemReports();
-  const rowSaysWhy = useLive((s) => (failedRun ? s.streams.runs[failedRun]?.status === "failed" : false));
   const callAgent =
     actions && actions.channelAgents.length > 0 ? (
       <ReceiptAction>
@@ -210,9 +218,13 @@ export function MessageReceipts({ message, part }: { message: Message; part: "ch
   if (!marked && status?.kind !== "no_ai" && status?.kind !== "platform_cap") return everyoneRow || null;
 
   const names = (ids: string[]) => joinNames(ids.map(name), t);
-  const failure = failedAgent && !rowSaysWhy ? receipt?.failures?.[failedAgent] : undefined;
-  const failedWhy = failedAgent && failure ? runFailureLine(t, name(failedAgent), failure, i18n.language) : null;
-  const only = status?.kind === "no_ai" && status.agents.length === 1 ? status.agents[0] : undefined;
+  // Who couldn't answer, in the failure's color, then why in a few words; several agents: only who.
+  const failed =
+    status?.kind === "failed"
+      ? failedAgent
+        ? runFailureParts(t, name(failedAgent), failure, i18n.language)
+        : { lead: t("receipts.failed", { count: status.agents.length, names: names(status.agents) }), why: null }
+      : null;
   const mayConnect = mayConnectAi(only ? dir.agentById.get(only) : null, me.user.id, org);
   // Every plan here serves only someone else: the agent's card has the way out, so the line only says whose.
   const notYours = plansNotYoursOf(aiStatus, only);
@@ -224,18 +236,25 @@ export function MessageReceipts({ message, part }: { message: Message; part: "ch
       ? t(noAiLine.key, { ...agentGrammar(name(only)), model: noAiLine.model })
       : t("noAi.receipt");
   const mentionNeeded = status?.kind === "nobody" && status.mentionNeeded === true;
+  // My message named an agent that doesn't answer me: the same words as the line under it, not "no agent".
+  const locked =
+    status?.kind === "nobody" && message.author.type === "person" && message.author.id === me.user.id
+      ? message.mentionedAgentIds.find((id) => dir.agentById.get(id)?.canTalk === false)
+      : undefined;
   const statusText =
     status === null
       ? ""
-      : status.kind === "nobody"
-        ? t(mentionNeeded ? "receipts.mentionNeeded" : "receipts.nobody")
-        : status.kind === "no_ai"
-          ? held
-            ? t("noAi.kept.receipt")
-            : noAiText
-          : status.kind === "platform_cap"
-            ? t("receipts.platformCap")
-            : t(`receipts.${status.kind}`, { count: status.agents.length, names: names(status.agents) });
+      : locked
+        ? t("talkAsk.locked", { name: name(locked) })
+        : status.kind === "nobody"
+          ? t(mentionNeeded ? "receipts.mentionNeeded" : "receipts.nobody")
+          : status.kind === "no_ai"
+            ? held
+              ? t("noAi.kept.receipt")
+              : noAiText
+            : status.kind === "platform_cap"
+              ? t("receipts.platformCap")
+              : t(`receipts.${status.kind}`, { count: status.agents.length, names: names(status.agents) });
   const label = [
     view.picking && t("receipts.picking"),
     view.seen.length > 0 && t("receipts.seenBy", { names: names(view.seen) }),
@@ -345,7 +364,8 @@ export function MessageReceipts({ message, part }: { message: Message; part: "ch
   }
   const words = (
     <div className="ac-receipt">
-      {check}
+      {/* A failure is said in its color, with no mark before it. */}
+      {status?.kind !== "failed" && check}
       {(status?.kind === "outage" ||
         status?.kind === "away" ||
         status?.kind === "queued" ||
@@ -355,9 +375,17 @@ export function MessageReceipts({ message, part }: { message: Message; part: "ch
           <span>{statusText}</span>
         </span>
       )}
-      {status?.kind === "failed" && actions && (
+      {failed && actions && (
         <span className="ac-receipt__words">
-          <span>{failedWhy ?? t("receipts.failedShort")}</span>
+          <span>
+            <span className="ac-receipt__failed">{failed.lead}</span>
+            {failed.why && ` ${failed.why}`}
+          </span>
+          {failedAgent && fixes && (
+            <ReceiptAction>
+              <FailedRunFix code={failure?.code} agentId={failedAgent} className="ac-receipt__action" />
+            </ReceiptAction>
+          )}
           {/* Only who asked: anyone else's click would be refused (`run.answer_forbidden`). */}
           {message.author.id === me.user.id && (
             <ReceiptAction>
@@ -406,13 +434,15 @@ export function MessageReceipts({ message, part }: { message: Message; part: "ch
                 <button
                   type="button"
                   className="ac-receipt__action"
-                  onClick={() =>
-                    connect.open({
-                      intent: receipt?.noAi?.intent,
-                      provider: receipt?.noAi?.provider,
-                      agentId: status.agents.length === 1 ? status.agents[0] : undefined,
-                      from: message.id,
-                    })
+                  onClick={
+                    brainOf(only, brainLinkFor(receipt?.noAi?.intent, receipt?.noAi?.provider), message.id) ??
+                    (() =>
+                      connect.open({
+                        intent: receipt?.noAi?.intent,
+                        provider: receipt?.noAi?.provider,
+                        agentId: only,
+                        from: message.id,
+                      }))
                   }
                 >
                   {t("noAi.action")}

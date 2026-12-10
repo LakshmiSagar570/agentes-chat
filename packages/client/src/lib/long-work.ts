@@ -1,7 +1,7 @@
 import type { TFunction } from "i18next";
 import type { AgentStatusLine, WorkView } from "../api/types";
 import { runErrorText } from "./errors";
-import { formatTime, keepWhole, lowerFirst } from "./format";
+import { formatTime, keepWhole, lowerFirst, upperFirst } from "./format";
 import { plainLines } from "./markdown";
 import { usageWhen } from "./plan-usage";
 
@@ -141,6 +141,20 @@ export function workLine(t: TFunction, w: WorkView, c: WorkLineContext): WorkLin
 }
 
 /**
+ * When a working agent says more, as a line of its own under its last update ("Próximo update em ~9 min"); null when
+ * it promised none.
+ */
+export function nextUpdateLine(t: TFunction, w: Pick<WorkView, "nextUpdateAt">, now = new Date(), locale?: string) {
+  if (!w.nextUpdateAt) return null;
+  const say = loose(t);
+  const left = Date.parse(w.nextUpdateAt) - now.getTime();
+  return upperFirst(
+    left > 60_000 ? say("work.line.next", { minutes: Math.round(left / 60_000) }) : say("work.line.nextSoon"),
+    locale,
+  );
+}
+
+/**
  * A handed work's line, under the reply of the agent that handed it ("Handed to Atlas · working on it · step 3 of 5 ·
  * 2 min"): `state` is the coloured word, `facts` what follows it. No task label (the chip above links it) and no last
  * update (the delegate's updates are the messages right below).
@@ -192,13 +206,15 @@ export function handedRows(t: TFunction, works: readonly WorkView[]): HandedRow[
   for (const w of works) {
     if (w.status !== "failed") continue;
     const same = failed.get(w.errorCode ?? "");
+    // A second hand-off to the same agent keeps its own row.
+    if (same?.some((x) => x.agentId === w.agentId)) continue;
     if (same) same.push(w);
     else failed.set(w.errorCode ?? "", [w]);
   }
   const out: HandedRow[] = [];
   for (const w of works) {
     const same = w.status === "failed" ? failed.get(w.errorCode ?? "") : undefined;
-    if (!same || same.length < 2) out.push({ kind: "one", work: w });
+    if (!same || same.length < 2 || !same.includes(w)) out.push({ kind: "one", work: w });
     else if (same[0] === w) {
       const why = handedWhy(t, w);
       const count = same.length;
@@ -238,12 +254,11 @@ export const workIsOver = (w: Pick<WorkView, "status">) =>
 
 /**
  * The anchor's words once the work is over: the promise of the next update goes, since the line under it now says how
- * it ended ("Terminou em 38 min"). The server's own anchor has a version without it; an agent's keeps all but a last
- * sentence that promises a time ("O próximo update deve sair em ~10 min.").
+ * it ended ("Finished in 38 min"). The server's own anchor never promised one; an agent's keeps all but a last sentence
+ * that promises a time ("Next update in ~10 min.").
  */
-export function workAnchorBody(t: TFunction, body: string, meta: Record<string, unknown> | undefined, w: WorkView) {
+export function workAnchorBody(body: string, w: WorkView) {
   if (!workIsOver(w)) return body;
-  if (meta?.bodyCode === "work_auto_moved") return loose(t)("chat.body.work_auto_movedOver", { defaultValue: body });
   const kept = body.replace(/(^|[.!?…]\s+)[^.!?…\n]*~\s?\d+\s?min[^.!?…\n]*[.!?…]?\s*$/i, "$1").trim();
   return kept || body;
 }

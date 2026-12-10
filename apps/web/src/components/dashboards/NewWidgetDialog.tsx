@@ -30,7 +30,7 @@ import {
   Icon,
   Input,
   Locked,
-  PixelSpinner,
+  Notice,
   Popover,
   Select,
   Switch,
@@ -57,7 +57,7 @@ import { AgentPickerDialog } from "@/components/agents/AgentPickerDialog";
 import { COMPACT_QUERY } from "@/components/NavDrawer";
 import { useOrg } from "@/components/org-context";
 import { colorOf } from "@/components/Sky";
-import { failureText, useWidgetAiWay } from "@/components/widgets/parts";
+import { failureText, useWidgetAiWay, useWidgetWords } from "@/components/widgets/parts";
 import { useDirectory } from "@/hooks/useDirectory";
 import { useMatchMedia } from "@/hooks/useMatchMedia";
 import { useToast } from "@/lib/toast";
@@ -104,7 +104,6 @@ export function NewWidgetDialog({ orgId, open, onClose, dashboardId, tab = "ask"
       title={mode === "pin" ? t("dashboards.newWidget.pinTitle") : t("dashboards.newWidget.title")}
       description={mode === "pin" ? t("dashboards.newWidget.pinSubtitle") : t("dashboards.newWidget.cardSubtitle")}
       closeLabel={t("common.close")}
-      width={620}
       className="db-dialog nw"
     >
       {open && (
@@ -142,6 +141,7 @@ function NewWidgetBody({
   onClose: () => void;
 }) {
   const { t, i18n } = useTranslation();
+  const words = useWidgetWords();
   const { org } = useOrg();
   const dir = useDirectory(org.id);
   const toast = useToast();
@@ -195,7 +195,7 @@ function NewWidgetBody({
   const aiStatus = useAiStatusSince(orgId, needsAi);
   const aiBack = Boolean(draft && widgetAiReady(draft, aiStatus));
   const retested = useRef(false);
-  const aiWay = useWidgetAiWay(draft?.agentId, draft?.failure?.detail);
+  const aiWay = useWidgetAiWay(draft?.agentId, draft?.failure?.detail, { overDialog: true });
 
   // A draft nobody created is deleted when the dialog closes or another test replaces it (the server sweeps any
   // left behind after a day). `pending` is the draft still to delete; one being created is kept.
@@ -648,7 +648,15 @@ function NewWidgetBody({
       </div>
       {editing && built?.spec && (
         <div className="nwc-was" data-stale={stale || undefined}>
-          <WidgetBody spec={built.spec} status="ok" color={color} size={layout} locale={i18n.language} sparkApart />
+          <WidgetBody
+            spec={built.spec}
+            status="ok"
+            color={color}
+            size={layout}
+            locale={i18n.language}
+            sparkApart
+            words={words}
+          />
         </div>
       )}
     </>
@@ -658,7 +666,15 @@ function NewWidgetBody({
   const content: ReactNode =
     mode === "pin" ? (
       shownSpec && (
-        <WidgetBody spec={shownSpec} status="ok" color={color} size={layout} locale={i18n.language} sparkApart />
+        <WidgetBody
+          spec={shownSpec}
+          status="ok"
+          color={color}
+          size={layout}
+          locale={i18n.language}
+          sparkApart
+          words={words}
+        />
       )
     ) : phase === "testing" ? (
       <div className="wk-build nw-build">
@@ -716,7 +732,15 @@ function NewWidgetBody({
         </div>
       </div>
     ) : built?.spec ? (
-      <WidgetBody spec={built.spec} status="ok" color={color} size={layout} locale={i18n.language} sparkApart />
+      <WidgetBody
+        spec={built.spec}
+        status="ok"
+        color={color}
+        size={layout}
+        locale={i18n.language}
+        sparkApart
+        words={words}
+      />
     ) : null;
 
   const folded =
@@ -768,7 +792,8 @@ function NewWidgetBody({
   const foot: ReactNode =
     phase === "testing" ? (
       <>
-        {waiting ? <Icon name="pause" size={14} /> : <PixelSpinner size={14} color={color} />}
+        {/* Building, the face in its head wears its aura (ADR 0084 §26): the words alone. */}
+        {waiting && <Icon name="pause" size={14} />}
         <span className="wg__when nwc-building">
           {waiting ? name : t("dashboards.newWidget.buildingFoot", { name })}
         </span>
@@ -830,7 +855,7 @@ function NewWidgetBody({
       <div className="wg__head">
         {face && (
           <span className="wg__face">
-            <AgentAvatar agentId={face.id} name={face.name} size="xs" />
+            <AgentAvatar agentId={face.id} name={face.name} size="xs" running={phase === "testing" && !waiting} />
           </span>
         )}
         <input
@@ -860,17 +885,19 @@ function NewWidgetBody({
         {mode === "ask" && bell}
       </div>
       {stale && !editing && (
-        <div className="nwc__stale ac-actline" role="status">
-          <span className="ac-iconline">
-            <Icon name="info" size={16} />
-            <span>
-              <b>{t("dashboards.newWidget.stale")}.</b> {t("dashboards.newWidget.staleHint")}
-            </span>
-          </span>
-          <Button size="sm" icon="refresh" disabled={!canTest} onClick={runTest}>
-            {t("dashboards.newWidget.testAgain")}
-          </Button>
-        </div>
+        <Notice
+          tone="warn"
+          icon="info"
+          className="nwc__stale"
+          title={<>{t("dashboards.newWidget.stale")}.</>}
+          action={
+            <Button size="sm" icon="refresh" disabled={!canTest} onClick={runTest}>
+              {t("dashboards.newWidget.testAgain")}
+            </Button>
+          }
+        >
+          {t("dashboards.newWidget.staleHint")}
+        </Notice>
       )}
       <div className="wg__body">{body}</div>
       <div className="wg__foot">{foot}</div>

@@ -43,8 +43,8 @@ import {
   GroupHeading,
   Icon,
   type IconName,
-  Menu,
   MenuItem,
+  MoreMenu,
   PageHeader,
   PixelSpinner,
   PixelStop,
@@ -581,19 +581,15 @@ export function TaskManagerPage({
         </section>
       )}
 
-      {view.data && (
+      {/* A fold only for what ended: an empty one would open on nothing. */}
+      {endedRows.length > 0 && (
         <section className="tm-ended" aria-label={t("taskManager.ended.title")}>
           <button type="button" className="tm-more" aria-expanded={endedOpen} onClick={() => setEndedOpen((o) => !o)}>
             <Icon name="chevronRight" size={16} className="tm-more__chevron" />
             {t("taskManager.ended.title")}
             <CountChip size="sm">{endedRows.length}</CountChip>
           </button>
-          {endedOpen &&
-            (endedRows.length > 0 ? (
-              <ul className="tm-list tm-list--ended ac-card">{endedRows.map((r) => r.node)}</ul>
-            ) : (
-              <p className="tm-none">{t("taskManager.ended.none")}</p>
-            ))}
+          {endedOpen && <ul className="tm-list tm-list--ended ac-card">{endedRows.map((r) => r.node)}</ul>}
         </section>
       )}
 
@@ -813,10 +809,16 @@ function TaskRow({
   ]
     .filter(Boolean)
     .join(" · ");
-  // A routine's run shows its agent's face (its section has no agent rows); a person's task, its state's mark.
+  // A routine's run shows its agent's face (its section has no agent rows), in its aura while it works (ADR 0084
+  // §26); a person's task, its state's mark.
   const face = (
     <OpensAgent agentId={task.agentId}>
-      <AgentAvatar agentId={task.agentId} name={agentName} size="xs" />
+      <AgentAvatar
+        agentId={task.agentId}
+        name={agentName}
+        size="xs"
+        running={taskState(task) === "working" && !stopping}
+      />
     </OpensAgent>
   );
   return (
@@ -833,8 +835,8 @@ function TaskRow({
       </span>
       <span className="tm-cell tm-cell--state">
         <TaskStateChip task={task} stopping={stopping} line />
-        {/* Its face leads the row: with no room for the columns, how it stands is this mark. */}
-        {look === "flat" && <TaskMark task={task} />}
+        {/* Its face leads the row: with no room for the columns, how it stands is this mark (at work, the face). */}
+        {look === "flat" && <TaskMark task={task} besideFace />}
       </span>
       <span className="tm-cell tm-cell--use">
         <UsingNow task={task} line />
@@ -872,14 +874,13 @@ function RowMenu({ label, stop, children }: { label: string; stop?: RowStop | nu
   const after = useRef<(() => void) | null>(null);
   const more = t("taskManager.actions.more");
   const menu = (
-    <Menu
-      align="end"
-      label={label}
+    <MoreMenu
+      label={`${more}: ${label}`}
+      title={more}
       onClosed={() => {
         after.current?.();
         after.current = null;
       }}
-      trigger={<Button size="sm" variant="ghost" iconOnly icon="more" aria-label={`${more}: ${label}`} title={more} />}
     >
       {children}
       {stop && (
@@ -897,7 +898,7 @@ function RowMenu({ label, stop, children }: { label: string; stop?: RowStop | nu
           {stop.label}
         </MenuItem>
       )}
-    </Menu>
+    </MoreMenu>
   );
   return stop?.confirm ? stop.confirm(menu) : menu;
 }
@@ -961,7 +962,7 @@ function AgentRow({
           <Icon name="chevronDown" size={14} />
         </span>
         <OpensAgent agentId={group.agentId}>
-          <AgentAvatar agentId={group.agentId} name={name} size="xs" />
+          <AgentAvatar agentId={group.agentId} name={name} size="xs" running={Boolean(working)} />
         </OpensAgent>
         <RowName
           title={name}
@@ -976,7 +977,7 @@ function AgentRow({
       </span>
       <span className="tm-cell tm-cell--state">
         {state}
-        <TaskMark task={lead} />
+        <TaskMark task={lead} besideFace />
       </span>
       <span className="tm-cell tm-cell--use">
         <ProgramStack tasks={group.tasks} />
@@ -1137,20 +1138,10 @@ function ReturnRow({
       </span>
       <span className="tm-cell tm-cell--time ac-num">{soon}</span>
       <span className="tm-cell tm-cell--act">
-        <Menu
-          align="end"
-          label={item.about}
-          trigger={
-            <Button
-              size="sm"
-              variant="ghost"
-              iconOnly
-              icon="more"
-              loading={canceling}
-              aria-label={`${t("taskManager.actions.more")}: ${item.about}`}
-              title={t("taskManager.actions.more")}
-            />
-          }
+        <MoreMenu
+          label={`${t("taskManager.actions.more")}: ${item.about}`}
+          title={t("taskManager.actions.more")}
+          loading={canceling}
         >
           <MenuItem icon="message" onSelect={onOpen}>
             {t("taskManager.actions.open")}
@@ -1160,7 +1151,7 @@ function ReturnRow({
               {t("followUps.cancel")}
             </MenuItem>
           )}
-        </Menu>
+        </MoreMenu>
       </span>
     </li>
   );

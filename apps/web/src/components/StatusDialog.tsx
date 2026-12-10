@@ -12,6 +12,7 @@ import {
 import {
   Avatar,
   Button,
+  CloseButton,
   Dialog,
   DialogBody,
   DialogFooter,
@@ -28,7 +29,13 @@ import { useOrg } from "@/components/org-context";
 import { StatusLine } from "@/components/Presence";
 import { useEmojiLabels } from "@/components/Reactions";
 import { useDirectory } from "@/hooks/useDirectory";
-import { availabilityOf, type PersonPresence, STATUS_EMOJI, usePersonPresence } from "@/hooks/usePresence";
+import {
+  availabilityOf,
+  type PersonPresence,
+  presenceLine,
+  STATUS_EMOJI,
+  usePersonPresence,
+} from "@/hooks/usePresence";
 import { useToast } from "@/lib/toast";
 import "./presence.css";
 
@@ -69,7 +76,7 @@ export function SetStatusDialog({ open, onClose }: { open: boolean; onClose: () 
       onOpenChange={(o) => !o && onClose()}
       title={t("presence.title")}
       closeLabel={t("common.close")}
-      width={460}
+      size="sm"
     >
       {/* Mounted while open, once your row is in: each opening starts from the status as it is (never from nothing,
           which would save over it). */}
@@ -147,7 +154,11 @@ function StatusForm({
               <b className="status-preview__name">{me.user.name}</b>
             </span>
             <span className="ac-mediarow__body">
-              {text ? <StatusLine emoji={draft.emoji ?? STATUS_EMOJI} text={text} /> : <StatusLine text={word} empty />}
+              {text ? (
+                <StatusLine emoji={draft.emoji ?? STATUS_EMOJI} text={text} />
+              ) : (
+                <StatusLine text={presenceLine(t, presence)} empty />
+              )}
             </span>
           </div>
         </div>
@@ -186,12 +197,8 @@ function StatusForm({
               }}
             />
             {draft.text && (
-              <Button
-                variant="ghost"
-                size="sm"
-                iconOnly
-                icon="close"
-                aria-label={t("presence.wipe")}
+              <CloseButton
+                label={t("presence.wipe")}
                 onClick={() => {
                   set({ text: "", emoji: null, until: "never" });
                   field.current?.focus();

@@ -216,6 +216,10 @@ describe("a picture's, a video's and a PDF's conversation (ADR 0208)", () => {
     );
     expect(aboutWords(t, "video", { label: "1", time: 42.4 })).toBe('live.conversation.about.videoAt {"time":"0:42"}');
     expect(aboutWords(t, "pdf", { label: "1", page: 3 })).toBe('live.conversation.about.pdfPage {"page":3}');
+    expect(aboutWords(t, "page", { label: "2", element: "#planos > h2" })).toBe(
+      'live.conversation.about.pageElement {"n":"2"}',
+    );
+    expect(aboutWords(t, "page", { label: "Landing" })).toBe("live.conversation.about.page");
     expect(aboutWords(t, "image", { label: "Foto" })).toBe("live.conversation.about.image");
   });
 
@@ -233,6 +237,10 @@ describe("a picture's, a video's and a PDF's conversation (ADR 0208)", () => {
     expect(aboutParts(t, ref({ kind: "pdf", selection: { label: "3", page: 2 } }))).toEqual({
       what: 'live.conversation.what.page {"page":2}',
       where: "live.conversation.where.pdf",
+    });
+    expect(aboutParts(t, ref({ kind: "page", selection: { label: "4", element: "#cta", text: "Começar" } }))).toEqual({
+      what: 'live.conversation.what.element {"n":"4"}',
+      where: "live.conversation.where.page",
     });
     expect(aboutParts(t, ref({}))).toEqual({ what: "Banner.png", where: "live.conversation.where.image" });
   });
@@ -408,8 +416,11 @@ describe("a picture's, a video's and a PDF's conversation (ADR 0208)", () => {
     expect(zoom).toContain("const gesture = useCompetingGestures(hold, taps);");
     expect(zoom).toContain("const gesture = useCompetingGestures(hold, rest);");
     const document = src("features/files/DocumentViewer.tsx");
-    expect(document).toContain("useTalkFocus(pdfTalk, focusId);");
-    expect(document).toContain("{pdfTalk ? <FileTalkLine file={pdfTalk} /> : null}");
+    // A PDF's or a page's conversation, under it; a page with comments has its line under the message too.
+    expect(document).toContain('const docTalk = talkKind === "pdf" || talkKind === "page" ? detail : undefined;');
+    expect(document).toContain("useTalkFocus(docTalk, focusId);");
+    expect(document).toContain("{docTalk ? <FileTalkLine file={docTalk} /> : null}");
+    expect(src("features/files/MessageFiles.tsx")).toContain('kind === "pdf" || kind === "page" ? undefined : media,');
     expect(document).toContain("router.replace({ ...route, params: { ...route.params, m: focusId } });");
     // A PDF drawn by the system's renderer on both platforms, a held touch marking its page and point.
     expect(document).toContain('const pdf = info?.view === "pdf";');
@@ -446,12 +457,28 @@ describe("the conversation pushed over the file (ADR 0208)", () => {
     const layout = readFileSync(join(import.meta.dir, "../../app/(app)/_layout.tsx"), "utf8");
     expect(layout).not.toContain("file-talk");
     // The viewer is a screen of the stack, so the conversation pushed from it shows over it, not hidden under it.
-    const main = readFileSync(join(import.meta.dir, "../../app/(app)/(main)/_layout.tsx"), "utf8");
+    const main = readFileSync(join(import.meta.dir, "../../app/(app)/(main,sheet)/_layout.tsx"), "utf8");
     expect(main).not.toContain('presentation: "transparentModal"');
     expect(src("features/files/ImageViewer.tsx")).toContain("navigation.setParams({ at: String(index) } as never);");
     // The conversation is the one every other is: no sheet mode, its bar the stack's.
     expect(src("features/chat/ChatScreen.tsx")).not.toContain("ChatSheet");
     expect(src("features/live-files/talk/TalkLine.tsx")).not.toContain("sheet");
+  });
+
+  test("a live file pushes its conversation by itself only for a named message or a mention of the person", () => {
+    const hooks = src("features/live-files/talk/hooks.ts");
+    expect(hooks).toContain("open({ messageId, selection: null });");
+    // Decided once, when the file and its unread marks are known: a later mention never pushes a screen mid-work.
+    expect(hooks).toContain("if (!ready || !live || !known || decided.current) return;");
+    expect(hooks).toContain("if (mentions > 0) open({ selection: null });");
+    expect(hooks).toContain("const live = Boolean(file && isLiveFileKind(file.kind));");
+    for (const screen of [
+      "spreadsheet/SpreadsheetScreen.tsx",
+      "document/DocumentScreen.tsx",
+      "slides/SlidesScreen.tsx",
+      "canvas/CanvasScreen.tsx",
+    ])
+      expect(src(`features/live-files/${screen}`)).toContain("useTalkFocus(detail, focusId);");
   });
 
   test("a sent comment's pin stays while it is on its way", () => {

@@ -9,6 +9,7 @@ import { useTranslation } from "react-i18next";
 import { requireUserIn } from "@/app/guards";
 import { usePageTextSize } from "@/chat/look";
 import { ServerUpdateNotice } from "@/components/AboutSettings";
+import { AgentBrainPanelHost } from "@/components/AgentBrainPanel";
 import { useFollowPickedAgent } from "@/components/AppIconPicker";
 import { Arrival } from "@/components/arrival/Arrival";
 import { FeedbackHost } from "@/components/arrival/FeedbackDialog";
@@ -38,11 +39,14 @@ import { RemoveMemberProvider } from "@/components/RemoveMember";
 import { Sidebar } from "@/components/Sidebar";
 import { BootSplash } from "@/components/Sky";
 import { DeletingBanner, HoldBanner, SuspendedScreen } from "@/components/Standing";
+import { SupportChatHost } from "@/components/SupportChat";
 import { useWebPushClear, useWebPushRefresh } from "@/components/WebPush";
+import { WereAt } from "@/components/WereAt";
 import { ComputerSetupNotice } from "@/components/WorkspaceComputer";
 import { HeaderSearchProvider } from "@/hooks/useWorkspaceSearch";
 import { useServerLocale } from "@/i18n";
 import { inDesktopApp } from "@/lib/desktop";
+import { followKeyboard } from "@/lib/keyboard-viewport";
 import { preloadDialogs } from "@/lib/lazy-dialog";
 import { prefetchShell } from "@/lib/prefetch";
 import { notePlace } from "@/lib/return-to";
@@ -102,6 +106,7 @@ function OrgLayout() {
   // The dialogs the shell and its pages open (Connect AI, a new agent, a file, a computer, details) left the first
   // load: their code comes in the background once this page is up, so opening one doesn't wait for it either.
   useEffect(() => preloadDialogs(), []);
+  useEffect(() => followKeyboard(), []);
   useEffect(() => {
     if (!membership) return;
     storage.set(STORAGE_KEYS.lastOrg, membership.id);
@@ -192,13 +197,18 @@ function OrgLayout() {
                           <div className="shell__pages">
                             <ComputerDialogProvider>
                               <DetailsHost>
-                                <PushOpens />
-                                {/* What reaches me while I'm here, at the top of the work area (ADR 0071 §9). */}
-                                {!focused && <NoticeIsland />}
-                                <Arrival />
-                                <FeedbackHost />
-                                <ServerUpdateNotice />
-                                <Outlet />
+                                {/* An agent's "Who thinks" over a page with no conversation's panel (a no-AI notice). */}
+                                <AgentBrainPanelHost>
+                                  <PushOpens />
+                                  {/* What reaches me while I'm here, at the top of the work area (ADR 0071 §9). */}
+                                  {!focused && <NoticeIsland />}
+                                  <Arrival />
+                                  <WereAt />
+                                  <FeedbackHost />
+                                  <SupportChatHost />
+                                  <ServerUpdateNotice />
+                                  <Outlet />
+                                </AgentBrainPanelHost>
                               </DetailsHost>
                             </ComputerDialogProvider>
                           </div>

@@ -6,6 +6,7 @@ import { placeOf, subtitleOf } from "../../src/features/activity/logic";
 import {
   androidStage,
   audienceText,
+  computerPortrait,
   connectKindOf,
   deviceHref,
   deviceNoticeOf,
@@ -72,6 +73,12 @@ describe("a device's state, as its chip and the words after it", async () => {
     const dropped = statusView(t, { kind: "offline", lastSeenAt: AT, cause: "dropped" }, when);
     expect(dropped.label).toBe("Offline");
     expect(dropped.line).toStartWith("connection dropped at ");
+  });
+  test("a computer just gone reads Reconnecting, back by itself, with the spinner, never offline", () => {
+    const maintenance = { kind: "reconnecting", since: AT, eta: null, detail: null, away: true };
+    const v = statusView(t, { kind: "moving", since: AT, maintenance }, when);
+    expect([v.label, v.icon, v.line]).toEqual(["Reconnecting", "spin", "Reconnecting… back in a few minutes"]);
+    expect(computerPortrait({ os: "darwin", status: { kind: "moving", since: AT, maintenance } }).state).toBe("online");
   });
 });
 
@@ -304,6 +311,19 @@ test("a folder an agent waits for on my computer: its card says No from here, ne
   expect(card).toContain('label={t("devices.notice.no")}');
   expect(card).toContain("refuse.mutate(");
   expect(card).not.toMatch(/allow/i);
+});
+
+test("an agent asks for my phone in a code session: the phone reads the shared words (ADR 0215 §18)", async () => {
+  const en = await translator("en");
+  const pt = await translator("pt-BR");
+  expect(en("devices.notice.onceSession")).toBe("Allow for this session");
+  expect(en("devices.notice.sessionLine")).toBe(
+    "It's for a code session: everyone in it, now or later, sees its screen while the session is open.",
+  );
+  for (const key of ["devices.notice.onceSession", "devices.notice.sessionLine"]) {
+    expect(pt(key)).not.toBe(key);
+    expect(pt(key)).not.toBe(en(key));
+  }
 });
 
 test("a simulator's screen: Start or Shut down from the shared choice, its toast, the computer's refusal in words", () => {

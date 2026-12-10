@@ -34,17 +34,11 @@ const KNOWN = {
   "surface.no_assistant": "errors.surface.noAssistant",
   "surface.no_workspace": "errors.surface.noWorkspace",
   "surface.link_gone": "errors.surface.linkGone",
-  "surface.taken": "errors.surface.taken",
+  "surface.accounts_full": "errors.surface.accountsFull",
   "surface.undo_gone": "errors.surface.undoGone",
-  "surface.page_gone": "errors.surface.pageGone",
-  "surface.page_elsewhere": "errors.surface.pageElsewhere",
-  "surface.pin_wrong": "errors.surface.pinWrong",
-  "surface.pin_locked": "errors.surface.pinLocked",
-  "surface.pin_shape": "errors.surface.pinShape",
-  "surface.pin_unset": "errors.surface.pinUnset",
-  "surface.email_unverified": "errors.surface.emailUnverified",
-  "surface.pin_reset_gone": "errors.surface.pinResetGone",
   "surface.code_gone": "errors.surface.codeGone",
+  "surface.digits_wrong": "errors.surface.digitsWrong",
+  "surface.digits_needed": "errors.surface.digitsNeeded",
   // A new-password link an owner can't make (ADR 0158).
   "password_link.email": "errors.passwordLink.email",
   "password_link.server_owner": "errors.passwordLink.serverOwner",
@@ -159,6 +153,7 @@ const KNOWN = {
   "machine.name_required": "errors.machine.nameRequired",
   "account.method_unsupported": "errors.machine.accountMethodUnsupported",
   "account.windows_one_gemini": "errors.machine.windowsOneGemini",
+  "account.signed_in_as_gone": "errors.machine.signedInAsGone",
   "brain.unavailable": "errors.machine.brainUnavailable",
   "machine.pairing_invalid": "errors.machine.pairingInvalid",
   "machine.pairing_off": "errors.machine.pairingOff",
@@ -168,8 +163,19 @@ const KNOWN = {
   "machine.target_paused": "errors.machine.targetPaused",
   "machine.pause_past": "errors.machine.pausePast",
   "machine.not_owner": "errors.machine.notOwner",
+  // "Usar seus servidores MCP": the computer or the Vault changed since the page showed its rows.
+  "machine.own_mcp_unknown": "errors.machine.ownMcpUnknown",
+  "machine.own_mcp_vault_key": "errors.machine.ownMcpVaultKey",
   "machine.ask_self": "errors.machine.askSelf",
   "admin_ask.self": "errors.machine.adminAskSelf",
+  "talk_ask.decided": "talkAsk.errors.decided",
+  "talk_ask.not_decider": "talkAsk.errors.notDecider",
+  "talk_ask.nobody": "talkAsk.errors.nobody",
+  "talk_ask.not_audience": "talkAsk.errors.notAudience",
+  "talk_ask.kept_out": "talkAsk.errors.keptOut",
+  "talk_ask.talks": "talkAsk.errors.talks",
+  "talk_ask.not_added": "talkAsk.errors.notAdded",
+  "talk_ask.not_here": "talkAsk.errors.notHere",
   "proxy.invalid": "errors.machine.proxyInvalid",
   "proxy.forbidden": "errors.machine.proxyForbidden",
   "proxy.card_source_gone": "errors.machine.proxySourceGone",
@@ -216,6 +222,15 @@ const KNOWN = {
   "code_session.file_locked": "errors.codeSession.fileLocked",
   "code_session.suggestion_gone": "errors.codeSession.suggestionGone",
   "code_session.suggestion_not_yours": "errors.codeSession.suggestionNotYours",
+  // The session's phones (ADR 0215 §18): its cap comes as `max`.
+  "code_session.devices_full": "errors.codeSession.devicesFull",
+  "code_session.device_not_allowed": "errors.codeSession.deviceNotAllowed",
+  "code_session.device_gone": "errors.codeSession.deviceGone",
+  // Closing one of its terminals from its list (ADR 0215 §4).
+  "code_session.terminal_not_yours": "errors.codeSession.terminalNotYours",
+  "code_session.terminal_gone": "errors.codeSession.terminalGone",
+  // One more conversation in a session that has as many as it takes (ADR 0215 §16).
+  "code_session.too_many_conversations": "errors.codeSession.tooManyConversations",
   "mission.exec_disabled": "errors.mission.execDisabled",
   "mission.runner_outdated": "errors.mission.runnerOutdated",
   "mission.codex_windows": "errors.mission.codexWindows",
@@ -256,6 +271,12 @@ const KNOWN = {
   "routine.editor_only": "errors.routine.editorOnly",
   "routine.widget_fixed": "errors.routine.widgetFixed",
   "routine.agent_not_in_channel": "errors.routine.agentNotInChannel",
+  "routine.github_repo_invalid": "errors.routine.githubRepoInvalid",
+  "routine.github_author_invalid": "errors.routine.githubAuthorInvalid",
+  "routine.github_repo_not_allowed": "errors.routine.githubRepoNotAllowed",
+  "routine.github_path_invalid": "errors.said.tooLong",
+  "routine.github_filter_too_many": "errors.said.tooMany",
+  "routine.github_commenter_not_member": "errors.said.notInWorkspace",
   "routine.webhook_paused": "errors.routine.webhookPaused",
   "routine.group_by_invalid": "errors.routine.groupByInvalid",
   "routine.continue_extra_off": "errors.routine.continueExtraOff",
@@ -412,6 +433,7 @@ const KNOWN = {
   "skill.picked_twice": "errors.skill.pickedTwice",
   "skill.draft_unavailable": "errors.skill.draftUnavailable",
   "skill.draft_no_ai": "errors.skill.draftNoAi",
+  "skill.draft_plan_failed": "errors.skill.draftPlanFailed",
   "skill.draft_failed": "errors.skill.draftFailed",
   "skill.draft_empty": "errors.skill.draftEmpty",
   "skill.change_empty": "errors.skill.changeEmpty",
@@ -614,7 +636,9 @@ const KNOWN = {
   "pins.limit": "errors.said.tooMany",
   "routine.too_many_actions": "errors.said.tooMany",
   token_limit: "errors.said.tooMany",
-  "voice.limit": "errors.said.tooMany",
+  "voice.limit": "voice.limit",
+  // The voice route answers the engine's `voice.limit` as `voice_limit`.
+  voice_limit: "voice.limit",
   "voice.plan": "voice.plan",
   "wiki.folder_depth": "errors.said.tooMany",
   "wiki.import_too_many": "errors.said.tooMany",
@@ -646,6 +670,7 @@ const KNOWN = {
   "database.port": "errors.said.checkAddress",
   "database.url": "errors.said.checkAddress",
   "url.credentials": "errors.said.checkAddress",
+  "url.http_not_listed": "errors.said.httpNotListed",
   "url.https_required": "errors.said.checkAddress",
   "url.internal": "errors.said.privateNetwork",
   "url.invalid": "errors.said.checkAddress",
@@ -670,6 +695,7 @@ const KNOWN = {
   "mail.imap_disabled": "errors.said.offHere",
   "secret.computer_changed": "errors.said.offHere",
   "voice.unavailable": "errors.said.offHere",
+  "storage.unavailable": "errors.said.storageDown",
   "reminder.agent_not_here": "errors.said.notInConversation",
   "reminder.person_not_here": "errors.said.notInConversation",
   "account.begin_failed": "errors.said.accountStart",
@@ -724,7 +750,36 @@ const KNOWN = {
   "github_app.owner_required": "githubApp.requested",
   "github_app.owner_unknown": "githubApp.ownerUnknown",
   "github_app.misconfigured": "githubApp.misconfigured",
+  "github_link.other_user": "githubApp.linkOtherUser",
+  "github_link.undo_gone": "githubApp.undo.goneLead",
+  "github_app.callback_missing": "githubApp.callback.missing",
+  "sign_in.last": "signIns.last",
   github_app_env: "githubApp.server.line.env",
+  // Installing a plugin on an agent (ADR 0280).
+  "plugin.not_found": "plugins.error.not_found",
+  "plugin.unknown": "plugins.error.not_found",
+  "plugin.field_missing": "plugins.error.field_missing",
+  "plugin.field_wrong": "plugins.error.field_wrong",
+  "plugin.file_wrong": "plugins.error.file_wrong",
+  "plugin.file_too_large": "plugins.error.file_too_large",
+  "plugin.phone_wrong": "plugins.error.phone_wrong",
+  "plugin.right_hand": "plugins.error.right_hand",
+  "plugin.installed": "plugins.error.installed",
+  "plugin.no_computers": "plugins.error.no_computers",
+  "plugin.no_computer": "plugins.error.no_computer",
+  "plugin.computer_offline": "plugins.error.computer_offline",
+  "plugin.unsupported_os": "plugins.error.unsupported_os",
+  "plugin.commands_off": "plugins.error.commands_off",
+  "plugin.computer_update": "plugins.error.computer_update",
+  "plugin.computer_taken": "plugins.error.computer_taken",
+  "plugin.no_vault": "plugins.error.no_vault",
+  "plugin.no_connectors": "plugins.error.no_connectors",
+  "plugin.no_key_name": "plugins.error.failed",
+  "plugin.telegram_taken": "plugins.error.telegram_taken",
+  "plugin.token_refused": "plugins.error.token_refused",
+  "plugin.configure_refused": "plugins.error.configure_refused",
+  "plugin.keys_gone": "plugins.error.keys_gone",
+  "plugin.not_waiting": "plugins.error.not_waiting",
 } as const;
 
 /** Better Auth's code when a blocked account tries to sign in (the server's `session.create.before` hook). */
@@ -919,6 +974,14 @@ export const sendNeedsEdit = (failure: SendFailure | undefined) => failure?.code
 export const sendWaits = (error: unknown) => error instanceof TypeError || serverUnreachable(error);
 
 /**
+ * A recording the server failed to take on its side (a 5xx, a timeout, too many at once): worth sending again by itself
+ * in a moment. A limit or a refusal (`voice_limit`, `voice.plan`, a 4xx) isn't. The phone's upload reads statuses the
+ * same way (`uploadVerdict` in apps/mobile/src/features/voice/logic.ts).
+ */
+export const voiceSendRetries = (error: unknown) =>
+  error instanceof ApiError && (error.status === 408 || error.status >= 500 || error.code === "rate_limited");
+
+/**
  * `promise`, or a `NetworkError` once `ms` pass with no answer: a request a dead connection holds (after a sleep, a
  * proxy that went quiet) never settles on its own, and what waits on it would wait forever.
  */
@@ -932,6 +995,25 @@ export function answerWithin<T>(promise: Promise<T>, ms: number): Promise<T> {
 
 /** No answer from the server: none at all (`NetworkError`), or only the proxy's while it restarts or is down. */
 export const noAnswer = (error: unknown) => error instanceof NetworkError || serverUnreachable(error);
+
+/**
+ * A throw that is the network's: `fetch` reached no server (`NetworkError`, React Native's "Network request failed").
+ * The phone's global `fetch` is Expo's, which throws a plain `Error` "fetch failed: …" for any native request failure
+ * (offline, unreachable, TLS, cancelled), not a `TypeError`.
+ */
+export const networkThrow = (error: unknown) =>
+  error instanceof NetworkError ||
+  (error instanceof TypeError && /network|fetch/i.test(error.message)) ||
+  (error instanceof Error && error.message.startsWith("fetch failed: "));
+
+/**
+ * A failure of the device's own, worth its error report: not an answer of the server's (it reports its own failures),
+ * not the network's, and not a request stopped on purpose or by its timer.
+ */
+export const deviceFailure = (error: unknown) =>
+  !(error instanceof ApiError) &&
+  !networkThrow(error) &&
+  !(error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError"));
 
 /**
  * A known server code in the person's language, and any other limit (a 429, or `rate_limited`) as "too many tries",
@@ -989,6 +1071,15 @@ export function knownErrorText(t: TFunction, error: unknown, locale = "en"): str
       Object.hasOwn(FIELD_ISSUES, issue) ? FIELD_ISSUES[issue as keyof typeof FIELD_ISSUES] : "errors.said.input",
     );
   return error.status === 429 || error.code === "rate_limited" ? t("common.tooMany") : null;
+}
+
+/**
+ * A new sign-in for another device refused for the hourly cap (Open on another device, the phone's Sign in on a
+ * computer): when one can be made again, in whole minutes from `Retry-After`. Null for any other failure.
+ */
+export function deviceSignInLimitText(t: TFunction, error: unknown): string | null {
+  if (!(error instanceof ApiError) || error.status !== 429) return null;
+  return t("openOnPhone.tooMany", { count: Math.max(1, Math.ceil((error.retryAfterMs ?? 3600_000) / 60_000)) });
 }
 
 /** The kind of field a validation failure names (`params.issue`, apps/server http/errors.ts), by its words. */
@@ -1065,6 +1156,22 @@ export const TOO_MANY_PASSWORD_TRIES = "TOO_MANY_PASSWORD_TRIES";
 export function passwordTriesText(t: TFunction, refusal: { code?: string | null; retryIn?: number }): string | null {
   if (refusal.code !== TOO_MANY_PASSWORD_TRIES) return null;
   return t("auth.passwordTries", { count: Math.max(1, Math.ceil((refusal.retryIn ?? 15 * 60) / 60)) });
+}
+
+/** A typed sign-in code past its tries (apps/server auth.ts `TOO_MANY_CODE_TRIES`). */
+export const TOO_MANY_CODE_TRIES = "TOO_MANY_CODE_TRIES";
+/** A sign-in code that expired, was used or never existed (apps/server auth.ts `SIGN_IN_CODE_INVALID`). */
+export const SIGN_IN_CODE_INVALID = "SIGN_IN_CODE_INVALID";
+
+/** A typed sign-in code refused ("Have a code?"): what happened and the one way on. */
+export function signInCodeErrorText(
+  t: TFunction,
+  refusal: { status: number; code?: string; message: string; retryIn?: number } & RestrictionFacts,
+): string {
+  if (refusal.code === TOO_MANY_CODE_TRIES)
+    return t("auth.code.tries", { count: Math.max(1, Math.ceil((refusal.retryIn ?? 15 * 60) / 60)) });
+  if (refusal.code === SIGN_IN_CODE_INVALID || refusal.status === 401) return t("auth.code.invalid");
+  return authErrorText(t, refusal);
 }
 
 /**
@@ -1159,6 +1266,12 @@ const OAUTH_RETURNS = {
   "github_app.owner_unknown": "githubApp.ownerUnknown",
   "github_app.misconfigured": "githubApp.misconfigured",
   requested: "githubApp.requested",
+  other_user: "githubApp.linkOtherUser",
+  "github_link.other_user": "githubApp.linkOtherUser",
+  callback: "githubApp.callback.missing",
+  // Better Auth's own codes, back from linking a provider in Sua conta.
+  account_already_linked_to_different_user: "githubApp.linkOtherUser",
+  email_does_not_match: "signIns.emailMismatch",
 } as const;
 
 /**
@@ -1293,4 +1406,28 @@ export function runFailureLine(
   if (failure.code === "run.computer_busy") return t("channel.runBusy", { agent });
   const why = runErrorText(t, failure.code, failure.params);
   return why ? t("channel.runFailed", { agent, reason: lowerFirst(why.replace(/\.$/, ""), locale) }) : null;
+}
+
+/**
+ * A failed run on the line under the message it answers, in two parts: who couldn't answer (the line says it in the
+ * failure's color) and why, in a few words. The line's actions are the fix ("Change model", "Try again"), so `why`
+ * takes the short reason (`receipts.why`) where there is one, never the long one's "choose another model". `why` is
+ * null when no reason has words.
+ */
+export function runFailureParts(
+  t: TFunction,
+  agent: string,
+  failure: { code?: string | null; params?: Record<string, unknown> } | undefined,
+  locale?: string,
+): { lead: string; why: string | null } {
+  const refusal = failure ? restrictionLine(t, failure.code, failure.params) : null;
+  const key = failure?.code?.replace(/^run\./, "");
+  const say = t as unknown as (key: string, options: Record<string, unknown>) => string;
+  const short = key ? say(`receipts.why.${key}`, { ...failure?.params, defaultValue: "" }) : "";
+  const why = refusal ?? (short || (failure ? runErrorText(t, failure.code, failure.params) : null));
+  if (!why) return { lead: t("receipts.failedWho", { agent }), why: null };
+  return {
+    lead: t(refusal ? "receipts.refusedWhy" : "receipts.failedWhy", { agent }),
+    why: lowerFirst(why.replace(/\.$/, ""), locale),
+  };
 }

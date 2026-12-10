@@ -35,8 +35,8 @@ import type {
   WebhookProvider,
   WebhookSetup,
 } from "@agenteschat/client";
-import { nextOccurrences } from "@agenteschat/ui";
-import { fromApiRule } from "@/lib/recurrence";
+import { nextOccurrences } from "@agenteschat/ui/recurrence";
+import { fromApiRule } from "../../src/lib/recurrence";
 import { clone, type MockContext, MockNotFoundError, minutesAgo, mockId, perOrg } from "./context";
 
 const DAY_LABEL = [
@@ -180,6 +180,16 @@ export function nextCronRun(cron: string, from: Date): Date | null {
     if (c > from && okDay(c)) return c;
   }
   return null;
+}
+
+/**
+ * When a schedule runs next after `from`, as the server reads it: by its rule, in the routine's own zone (as
+ * `describe-rule`'s next runs), else by its cron in the machine's zone.
+ */
+function nextScheduleRun(trigger: Routine["trigger"], from: Date): Date | null {
+  if (trigger.type !== "schedule") return null;
+  if (!trigger.rule) return nextCronRun(trigger.cron, from);
+  return nextOccurrences(fromApiRule(trigger.rule, localYmd(from)), new Date(from.getTime() + 1), 1)[0] ?? null;
 }
 
 export function startOfWeek(d: Date) {
@@ -367,8 +377,7 @@ export function createMockPlanning(
         ...over,
       };
       if (!r.active) r.state = "paused";
-      if (r.active && r.trigger.type === "schedule")
-        r.nextRunAt = nextCronRun(r.trigger.cron, now)?.toISOString() ?? null;
+      if (r.active) r.nextRunAt = nextScheduleRun(r.trigger, now)?.toISOString() ?? null;
       return r;
     };
     const sched = (phrase: string) => {
@@ -578,9 +587,14 @@ export function createMockPlanning(
         const i = await findIssue(orgId, id);
         const author = await me();
         const s = await columnsOf(orgId);
-        const { columnId, criteria, projectId, removeFiles, ...rest } = patch;
-        let change: Omit<IssuePatch, "columnId" | "criteria" | "projectId" | "removeFiles"> = rest;
+        const { columnId, criteria, projectId, removeFiles, afterIssueId, ...rest } = patch;
+        let change: Omit<IssuePatch, "columnId" | "criteria" | "projectId" | "removeFiles" | "afterIssueId"> = rest;
         if (projectId !== undefined) i.project = (await store(orgId)).projects.find((p) => p.id === projectId) ?? null;
+        // "Depois de": the server names the task it waits on.
+        if (afterIssueId !== undefined) {
+          const a = afterIssueId ? (await store(orgId)).issues.find((x) => x.id === afterIssueId) : undefined;
+          i.after = a ? { id: a.id, number: a.number, title: a.title, status: a.status } : null;
+        }
         // As the server does: off the task's attachments, still in the Drive.
         const taken = i.artifacts.filter((f) => removeFiles?.includes(f.id));
         if (taken.length) {
@@ -888,7 +902,7 @@ export function createMockPlanning(
           target: input.target,
           trigger,
           active: true,
-          nextRunAt: trigger.type === "schedule" ? (nextCronRun(trigger.cron, ctx.now())?.toISOString() ?? null) : null,
+          nextRunAt: nextScheduleRun(trigger, ctx.now())?.toISOString() ?? null,
           createdAt: ctx.now().toISOString(),
           access: "act",
           report: input.report ?? "when_new",
@@ -922,10 +936,7 @@ export function createMockPlanning(
         } else if (patch.trigger?.type === "connector")
           r.trigger = { ...patch.trigger, status: "active", lastError: null };
         else if (patch.trigger) r.trigger = patch.trigger;
-        r.nextRunAt =
-          r.active && r.trigger.type === "schedule"
-            ? (nextCronRun(r.trigger.cron, ctx.now())?.toISOString() ?? null)
-            : null;
+        r.nextRunAt = (r.active && nextScheduleRun(r.trigger, ctx.now())?.toISOString()) || null;
         return clone(r);
       },
       remove: async (orgId, id) => {
@@ -955,10 +966,7 @@ export function createMockPlanning(
         record("routines.setActive", id, active);
         const r = await findRoutine(orgId, id);
         setActive(r, active);
-        r.nextRunAt =
-          active && r.trigger.type === "schedule"
-            ? (nextCronRun(r.trigger.cron, ctx.now())?.toISOString() ?? null)
-            : null;
+        r.nextRunAt = (active && nextScheduleRun(r.trigger, ctx.now())?.toISOString()) || null;
         return clone(r);
       },
       runNow: async (orgId, id) => {
@@ -1067,7 +1075,7 @@ export function createMockPlanning(
         const routines: Awaited<ReturnType<ApiClient["calendar"]["range"]>>["routines"] = [];
         for (const r of s.routines) {
           if (!r.active || r.trigger.type !== "schedule") continue;
-          let next = nextCronRun(r.trigger.cron, new Date(a.getTime() - 60_000));
+          let next = nextScheduleRun(r.trigger, new Date(a.getTime() - 60_000));
           while (next && next < b) {
             routines.push({
               routineId: r.id,
@@ -1076,7 +1084,7 @@ export function createMockPlanning(
               at: next.toISOString(),
               target: r.target,
             });
-            next = nextCronRun(r.trigger.cron, next);
+            next = nextScheduleRun(r.trigger, next);
           }
         }
         const day = (d: string) => new Date(`${d}T12:00:00`);

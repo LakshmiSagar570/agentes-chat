@@ -25,6 +25,7 @@ import {
   createAgentGifPoster,
   createArtifactToolSource,
   createAskAgentToolSource,
+  createAskLocationToolSource,
   createAskUserToolSource,
   createBlobStoreResolver,
   createBlockToolSource,
@@ -191,6 +192,8 @@ export async function setup(
     contextTools?: boolean;
     /** Add the built-in `ask_user` tool. */
     askUser?: boolean;
+    /** Add the built-in `ask_location` tool (ADR 0277). */
+    askLocation?: boolean;
     /** Add the built-in `request_permission` tool. */
     permissionTools?: boolean;
     /** Add the built-in `ask_agent` tool. */
@@ -366,6 +369,7 @@ export async function setup(
     ...(options.askUser
       ? [createAskUserToolSource({ judge: context.judge, tools: (): ToolGateway | undefined => tools })]
       : []),
+    ...(options.askLocation ? [createAskLocationToolSource()] : []),
     ...(options.permissionTools ? [createPermissionToolSource()] : []),
     ...(options.askAgent
       ? [
@@ -391,7 +395,14 @@ export async function setup(
     ...(options.artifactTools ? [createArtifactToolSource(artifactDeps)] : []),
     ...(options.blockTools ? [createBlockToolSource(artifactDeps)] : []),
     ...(options.chatTools
-      ? [createChatToolSource({ pubsub, artifacts: artifactDeps, gif: createAgentGifPoster(options.gifs) })]
+      ? [
+          createChatToolSource({
+            pubsub,
+            artifacts: artifactDeps,
+            gif: createAgentGifPoster(options.gifs),
+            relayWaitMs: 0,
+          }),
+        ]
       : []),
     ...(options.issueTools ? [createIssueToolSource(artifactDeps)] : []),
     ...(options.calendarTools ? [createCalendarToolSource({ db, pubsub })] : []),

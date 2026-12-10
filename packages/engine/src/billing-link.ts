@@ -22,6 +22,8 @@ export const BILLING_FROM = [
   "invite_full",
   "upload_full",
   "storage",
+  /** A plan view opened from the outside chat (ADR 0187 §12): the person comes back to that page, `/v`. */
+  "surface",
 ] as const;
 export type BillingFrom = (typeof BILLING_FROM)[number];
 
@@ -152,11 +154,11 @@ export function linkReturnPath(returnTo: string | undefined): string | null {
   return path && /^\/org\/[0-9a-f-]{36}(\/[a-z0-9/-]*)?$/.test(path) ? path : null;
 }
 
-/** `<base>/link?t=<token>`, keeping any path in the base, with no doubled slash. */
-export function linkUrl(baseUrl: string, token: string) {
+/** `<base>/<path>?t=<token>` (`link` by default), keeping any path in the base, with no doubled slash. */
+export function linkUrl(baseUrl: string, token: string, path = "link") {
   let end = baseUrl.length;
   while (end > 0 && baseUrl[end - 1] === "/") end--;
-  return `${baseUrl.slice(0, end)}/link?t=${token}`;
+  return `${baseUrl.slice(0, end)}/${path}?t=${token}`;
 }
 
 /** Where under the workspace each entry point sends people back (the onboarding's opens it again at its AI step). */
@@ -419,7 +421,7 @@ export async function mintBillingLink(
     locale: appLocale([user.locale], true) ?? "en",
     from,
     ...(input.plan && PLAN_CLAIM.test(input.plan) ? { plan: input.plan } : {}),
-    return: placeIn(orgId, input.returnTo) ?? `/org/${orgId}${RETURN_TO[from] ?? ""}`,
+    return: from === "surface" ? "/v" : (placeIn(orgId, input.returnTo) ?? `/org/${orgId}${RETURN_TO[from] ?? ""}`),
     usage: {
       members: org.counts.members,
       agents: org.counts.agents,
@@ -432,4 +434,36 @@ export async function mintBillingLink(
     },
   });
   return { url: linkUrl(input.baseUrl, token), expiresAt: new Date(exp * 1000) };
+}
+
+/** What the address of a workspace's offer carries (`mintBillingOffer`): who asks, for which workspace. */
+export interface BillingOfferClaims {
+  /** Not `agentes-billing`: it never opens a session on the billing service. */
+  aud: "agentes-billing-offer";
+  /** Seconds. */
+  iat: number;
+  exp: number;
+  orgId: string;
+  userId: string;
+}
+
+/**
+ * The sealed address of what the billing service takes off the workspace's plans for this person
+ * (`<base>/offer.json?t=<token>`), for the onboarding's plan step: the workspace and the person Checkout's coupon is
+ * decided for, under the billing link's permission, seal and lifetime. It names no plan nor price: the billing service
+ * answers both (ADR 0079, amendment of 2026-12-03).
+ */
+export async function mintBillingOffer(
+  db: Database,
+  input: { secret: string; baseUrl: string; userId: string; orgId: string; now?: Date },
+): Promise<{ url: string; expiresAt: Date }> {
+  const { userId, orgId } = input;
+  await requirePermission(db, userId, orgId, "manage_billing");
+  const iat = Math.floor((input.now ?? new Date()).getTime() / 1000);
+  const exp = iat + BILLING_LINK_SECONDS;
+  const claims: BillingOfferClaims = { aud: "agentes-billing-offer", iat, exp, orgId, userId };
+  return {
+    url: linkUrl(input.baseUrl, sealLinkToken(input.secret, claims), "offer.json"),
+    expiresAt: new Date(exp * 1000),
+  };
 }

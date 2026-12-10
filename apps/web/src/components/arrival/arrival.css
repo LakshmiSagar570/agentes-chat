@@ -193,12 +193,6 @@
   top: 12px;
   right: 12px;
   z-index: 1;
-  background: #00000038;
-  color: #fff;
-}
-.arrival-hero__close:hover {
-  background: #00000059;
-  color: #fff;
 }
 .arrival-lede {
   padding: 20px var(--dialog-pad) 8px;
@@ -220,11 +214,6 @@
 }
 .arrival .ac-dialog__foot-note {
   line-height: 18px;
-}
-.arrival .ac-dialog__foot-note .ac-icon {
-  width: 16px;
-  height: 16px;
-  color: var(--faint);
 }
 
 /* ---------- Connect an AI, with the team on its stage ---------- */
@@ -271,11 +260,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--form-gap);
-}
-.arrival-opts {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
 }
 /* From a conversation (ADR 0160, addendum): every screen is the sky with who wakes, the title, one thing in the middle
    (the accounts, the choices, or one instruction) and a footer that is always the same: a note on one line at its
@@ -345,8 +329,7 @@
 .arrival-chat__acts:empty {
   display: none;
 }
-/* With no footer under it, the body keeps the dialog's own edge at its foot. */
-.arrival-chat > .ac-dialog__body:last-child,
+/* Before the plan's empty actions, the body keeps the dialog's own edge at its foot, as the kit gives a last body. */
 .arrival-chat > .ac-dialog__body:has(+ .arrival-chat__acts:empty) {
   padding-bottom: var(--dialog-pad);
 }
@@ -1095,6 +1078,36 @@ html:not([data-pointer]) .arrival-have__link:focus-visible {
 .sidebar__feedback .ac-chip {
   margin-left: auto;
 }
+/* Chat with us (SupportChat.tsx) stands over Send feedback: the first of the two rows takes the room above them. */
+.sidebar__feedback + .sidebar__feedback {
+  margin-top: 0;
+}
+
+/* The support chat: a narrower pane on a wide window, since the chat's page is made for a phone's width, which its
+   page fills. Under 1200 it keeps the thread panel's width, and under 861 the whole screen (threads.css). */
+@media (min-width: 1200px) {
+  .thread-panel.support-chat-panel {
+    width: min(420px, calc(100vw - 16px));
+  }
+}
+.support-chat {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+}
+.support-chat > iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  visibility: hidden;
+}
+.support-chat[data-ready] > iframe {
+  visibility: visible;
+}
 
 /* A screen that changes slides in from the side it comes from (deeper ones from the end), its title with it; who is
    signing in now moves along the faces, and a check or a mark pops onto a face as it lands. */
@@ -1207,6 +1220,11 @@ html:not([data-pointer]) .arrival-have__link:focus-visible {
   box-shadow: var(--e3);
   animation: arrival-in var(--dur-base) var(--out) both;
 }
+/* Over a conversation it stands above the message box at the window's foot, never on its send button: 12 over the box
+   at rest (52 tall) and the room under it (the page's 20 and the shell's 8). */
+:root:has(.ac-composer) .paid-card {
+  bottom: 92px;
+}
 .paid-card__band {
   position: relative;
   height: 112px;
@@ -1255,6 +1273,10 @@ html:not([data-pointer]) .arrival-have__link:focus-visible {
   .paid-card {
     bottom: calc(env(safe-area-inset-bottom, 0px) + var(--space-4));
   }
+  /* A phone's message box has 10 under it, over the home bar. */
+  :root:has(.ac-composer) .paid-card {
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 74px);
+  }
   /* A card's lone primary button fills it on a phone. */
   .paid-card__go {
     align-self: stretch;
@@ -1278,10 +1300,11 @@ html:not([data-pointer]) .arrival-have__link:focus-visible {
 }
 /*
  * The AI's choices as flat rows (ConnectChoices, ADR 0264): one mark column on every row, as wide as the other plans'
- * stack of three makers' tiles; each maker's own mark bare at a line icon's size, in ink where it is one color.
+ * deck of makers (kept when the row opens into the plans, so no word moves); each maker's own mark bare at a line
+ * icon's size, in ink where it is one color.
  */
 .arrival-opts.ac-optlinks--flat {
-  --optlinks-lead: 56px;
+  --optlinks-lead: var(--optlinks-deck);
 }
 .arrival-opts.ac-optlinks--flat > .ac-optrow--link > .ac-optrow__lead {
   color: var(--ink);
@@ -1291,13 +1314,4 @@ html:not([data-pointer]) .arrival-have__link:focus-visible {
 .arrival-opts.ac-optlinks--flat .ac-optrow__lead > .ac-brand--xs img {
   width: 20px;
   height: 20px;
-}
-/* On a phone, beside the wide mark column, a plan's "One sign-in per agent" at the end of its title's line would leave
-   its tiers a column of a few words: there they run under those words too, still never under the chevron. */
-@media (max-width: 640px) {
-  .arrival-opts.ac-optlinks--flat > .ac-optrow--link.ac-optrow--lead {
-    grid-template-areas:
-      "lead title side go"
-      ". desc desc .";
-  }
 }

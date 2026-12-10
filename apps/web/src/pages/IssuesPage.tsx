@@ -23,7 +23,6 @@ import { dueLabel, dueTone, joinNames, namesText, stoppedLine } from "@agentesch
 import { githubLinkLabel } from "@agenteschat/client/lib/github-link";
 import { NO_PROJECT, projectOfFilter } from "@agenteschat/client/lib/issue-projects";
 import {
-  clampColumnWidth,
   ISSUE_COLUMN_WIDTHS,
   ISSUES_VIEW_DEFAULT,
   type IssuesViewChange,
@@ -51,23 +50,24 @@ import {
   type IconName,
   Kbd,
   type LineFact,
-  Menu,
   MenuItem,
   MenuSeparator,
+  MoreMenu,
+  Notice,
   PageHeader,
   Refreshing,
+  ResizeHandle,
   ScrollArea,
   SearchField,
   Toolbar,
-  WorkSweep,
 } from "@agenteschat/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import {
   type CSSProperties,
-  type KeyboardEvent as ReactKeyboardEvent,
+  memo,
   type ReactNode,
-  type PointerEvent as ReactPointerEvent,
+  useCallback,
   useDeferredValue,
   useEffect,
   useId,
@@ -120,7 +120,7 @@ import { IssueDeleteProvider, useIssueDeleting } from "./IssueDelete";
 import { IssueDialog } from "./IssuePage";
 import { DeleteProjectDialog, ProjectChip, ProjectDialog } from "./IssueProjects";
 import { DisplayButton, IssueFilters, PRIORITY_ICON } from "./IssuesToolbar";
-import { type CardMove, type DropResult, type IssueDrag, useIssueDrag } from "./issue-drag";
+import { type CardHandlers, type CardMove, type DropResult, type IssueDrag, useIssueDrag } from "./issue-drag";
 import { NewIssueDialog } from "./NewIssueDialog";
 import "./issues.css";
 
@@ -293,11 +293,7 @@ export function IssuesPage() {
               <span className="issues-tools">
                 <DisplayButton view={view} onChange={changeView} />
                 {(view.group === "stage" || (project && posts)) && (
-                  <Menu
-                    align="end"
-                    label={t("issues.moreOptions")}
-                    trigger={<Button size="sm" iconOnly icon="more" aria-label={t("issues.moreOptions")} />}
-                  >
+                  <MoreMenu label={t("issues.moreOptions")}>
                     {view.group === "stage" && (
                       <MenuItem icon="layers" onSelect={() => setAddingColumn(true)} disabled={!columns}>
                         {t("issues.columns.add")}
@@ -323,7 +319,7 @@ export function IssuesPage() {
                         </MenuItem>
                       </>
                     )}
-                  </Menu>
+                  </MoreMenu>
                 )}
               </span>
             }
@@ -501,6 +497,12 @@ function IssuesBody({
   const move = useMoveIssue(columns);
   const patch = usePatchIssue();
   const helpId = useId();
+  // One function for every card, whatever task is open: a card renders again only when its own task or place changes.
+  const openRef = useRef(onOpen);
+  useLayoutEffect(() => {
+    openRef.current = onOpen;
+  });
+  const openCard = useCallback((n: number) => openRef.current(n), []);
   const stages = boardStages(columns, view.showCanceled);
   const byColumn = groupByColumn(issues, columns);
   // The board's own order, column by column: the order inside an assignee's or a priority's group.
@@ -636,8 +638,9 @@ function IssuesBody({
     <IssueCard
       issue={i}
       selected={i.number === openNumber}
-      onOpen={() => onOpen(i.number)}
-      drag={{ ...dnd.card(i, group), help: helpId }}
+      onOpen={openCard}
+      drag={dnd.card(i, group)}
+      help={helpId}
       picked={state === "picked"}
       fields={view.fields}
     />
@@ -669,7 +672,7 @@ function IssuesBody({
           columns={columns}
           dnd={dnd}
           openNumber={openNumber}
-          onOpen={onOpen}
+          onOpen={openCard}
           fields={view.fields}
           helpId={helpId}
           sort={view.sort}
@@ -802,38 +805,37 @@ function StalledLine({ issues, onOpen }: { issues: Issue[]; onOpen: (n: number) 
   return (
     <>
       {left.length === 0 ? (
-        <div className="issues-stalled is-sent" role="status">
-          <Icon name="play" size={16} className="issues-stalled__icon" />
-          <span className="issues-stalled__text">{t("issues.now.sent", { count: groups.length, names })}</span>
-        </div>
+        <Notice icon="play" className="issues-stalled">
+          {t("issues.now.sent", { count: groups.length, names })}
+        </Notice>
       ) : (
-        <div className="issues-stalled">
-          <Icon name="pause" size={16} className="issues-stalled__icon" />
-          <span className="issues-stalled__text">
-            <b>{t("issues.now.stalledCount", { count: left.length })}</b>
-            <span className="issues-stalled__who">
-              <AvatarStack>
-                {groups.slice(0, 4).map((g) => (
-                  <AgentAvatar key={g.agent.id} agentId={g.agent.id} name={g.name} size="sm" expression="closed" />
-                ))}
-              </AvatarStack>
-              {names}
+        <Notice
+          icon="pause"
+          className="issues-stalled"
+          title={t("issues.now.stalledCount", { count: left.length })}
+          action={
+            <span className="ac-acts">
+              <Button size="sm" variant="ghost" onClick={() => setOpen(true)}>
+                {t("issues.now.viewStalled")}
+              </Button>
+              <Button
+                size="sm"
+                icon="play"
+                loading={left.length > 0 && left.every(resume.isBusy)}
+                onClick={() => resume.send(left)}
+              >
+                {t("issues.now.continueAll")}
+              </Button>
             </span>
-          </span>
-          <span className="issues-stalled__acts">
-            <Button size="sm" variant="ghost" onClick={() => setOpen(true)}>
-              {t("issues.now.viewStalled")}
-            </Button>
-            <Button
-              size="sm"
-              icon="play"
-              loading={left.length > 0 && left.every(resume.isBusy)}
-              onClick={() => resume.send(left)}
-            >
-              {t("issues.now.continueAll")}
-            </Button>
-          </span>
-        </div>
+          }
+        >
+          <AvatarStack>
+            {groups.slice(0, 4).map((g) => (
+              <AgentAvatar key={g.agent.id} agentId={g.agent.id} name={g.name} size="xs" expression="closed" />
+            ))}
+          </AvatarStack>
+          {names}
+        </Notice>
       )}
       <StalledDialog
         open={open}
@@ -879,7 +881,6 @@ function StalledDialog({
       })}
       description={t("issues.now.stalledText")}
       closeLabel={t("common.close")}
-      width={560}
     >
       <ScrollArea
         as="section"
@@ -972,9 +973,10 @@ function StateWords({ state }: { state: TaskState }) {
 }
 
 /**
- * Who has it and the one thing it needs or does now, as one block of words: the face (moving while its agent works),
- * the name, the state. A long name wraps under the face at the card's full width. Several have it: their faces alone,
- * overlapping (`AssigneeFaces`), the working agent's one moving. Nobody and nothing going on: none.
+ * Who has it and the one thing it needs or does now, as one block of words: the face (in its aura while its agent
+ * works, the card's one sign of it: ADR 0084 §26), the name, the state. A long name wraps under the face at the card's
+ * full width. Several have it: their faces alone, overlapping (`AssigneeFaces`), the working agent's one in its aura.
+ * Nobody and nothing going on: none.
  * With "Assignee" off in the view's options, the state still shows: it is what the card asks of the person.
  */
 function CardWho({ issue: i, state, assignee }: { issue: Issue; state: TaskState | null; assignee: boolean }) {
@@ -1156,9 +1158,6 @@ function columnTracks(shown: readonly IssueCardField[], widths: IssuesView["widt
 /** The columns a click on their name orders the list by, and that order. */
 const COLUMN_SORT: Partial<Record<IssueCardField, IssuesView["sort"]>> = { priority: "priority", due: "due" };
 
-/** How far an arrow key moves a column's edge. */
-const WIDTH_STEP = 16;
-
 /**
  * A column's width while its edge moves: `show` draws it on the table without saving (`null` puts the saved one back),
  * `save` keeps it in the view (`null`: the column's own width again).
@@ -1169,10 +1168,11 @@ interface ColumnSizing {
 }
 
 /**
- * The handle at the end of a column's name: dragged (mouse, pen or finger), it changes that column's width, the table
- * following as it moves and the view keeping the width once it is let go; a double click gives the column its own
- * width back. With the keyboard: the arrows move it a step, Home and End take it to its least and most, Enter gives
- * the column its own width back.
+ * The handle at the end of a column's name (the kit's `ResizeHandle`): dragged (mouse, pen or finger), it changes that
+ * column's width, the table following as it moves and the view keeping the width once it is let go; a double click or
+ * a double tap gives the column its own width back. With the keyboard: the arrows move it a step (Shift, four), Home
+ * and End take it to its least and most, Enter keeps the width it has. Its press and its click are its own: the name
+ * beside it orders nothing.
  */
 function ColumnGrip({
   column,
@@ -1191,72 +1191,23 @@ function ColumnGrip({
 }) {
   const { t } = useTranslation();
   const { min, max } = ISSUE_COLUMN_WIDTHS[column];
-  const drag = useRef<{ pointer: number; x: number; from: number; to: number; rtl: boolean } | null>(null);
-  const now = () => clampColumnWidth(column, measure?.() ?? width);
-  const rtl = (el: Element) => getComputedStyle(el).direction === "rtl";
-  const onPointerDown = (e: ReactPointerEvent<HTMLSpanElement>) => {
-    if (e.pointerType === "mouse" && e.button !== 0) return;
-    // The press is the handle's alone: it selects no text and starts nothing under it.
-    e.preventDefault();
-    e.stopPropagation();
-    e.currentTarget.setPointerCapture?.(e.pointerId);
-    const from = now();
-    drag.current = { pointer: e.pointerId, x: e.clientX, from, to: from, rtl: rtl(e.currentTarget) };
-  };
-  const onPointerMove = (e: ReactPointerEvent<HTMLSpanElement>) => {
-    const d = drag.current;
-    if (!d || d.pointer !== e.pointerId) return;
-    const to = clampColumnWidth(column, d.from + (e.clientX - d.x) * (d.rtl ? -1 : 1));
-    if (to === d.to) return;
-    d.to = to;
-    e.currentTarget.setAttribute("aria-valuenow", String(to));
-    sizing.show(column, to);
-  };
-  const end = (e: ReactPointerEvent<HTMLSpanElement>, keep: boolean) => {
-    const d = drag.current;
-    if (!d || d.pointer !== e.pointerId) return;
-    drag.current = null;
-    e.currentTarget.releasePointerCapture?.(e.pointerId);
-    sizing.show(column, null);
-    if (keep && d.to !== d.from) sizing.save(column, d.to);
-    else e.currentTarget.setAttribute("aria-valuenow", String(d.from));
-  };
-  const onKeyDown = (e: ReactKeyboardEvent<HTMLSpanElement>) => {
-    const grow = rtl(e.currentTarget) ? "ArrowLeft" : "ArrowRight";
-    const next =
-      e.key === "ArrowLeft" || e.key === "ArrowRight"
-        ? now() + (e.key === grow ? WIDTH_STEP : -WIDTH_STEP)
-        : e.key === "Home"
-          ? min
-          : e.key === "End"
-            ? max
-            : e.key === "Enter"
-              ? null
-              : undefined;
-    if (next === undefined) return;
-    e.preventDefault();
-    sizing.save(column, next);
-  };
   const label = t("issues.table.resize", { column: name });
+  // Drawn straight on the table while it moves; once it ends, the saved widths go back before React draws the new.
   return (
-    // biome-ignore lint/a11y/useSemanticElements: a separator that moves is a control with a value, which `hr` is not.
-    <span
+    <ResizeHandle
+      axis="x"
+      variant="edge"
       className="issue-table__grip"
-      role="separator"
-      aria-orientation="vertical"
-      aria-label={label}
-      aria-valuenow={clampColumnWidth(column, width)}
-      aria-valuemin={min}
-      aria-valuemax={max}
+      value={width}
+      min={min}
+      max={max}
+      measure={measure}
+      onResize={(size) => sizing.show(column, size)}
+      onCommit={(size) => sizing.save(column, size)}
+      onEnd={() => sizing.show(column, null)}
+      onReset={() => sizing.save(column, null)}
+      label={label}
       title={label}
-      tabIndex={0}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={(e) => end(e, true)}
-      onPointerCancel={(e) => end(e, false)}
-      onClick={(e) => e.stopPropagation()}
-      onDoubleClick={() => sizing.save(column, null)}
-      onKeyDown={onKeyDown}
     />
   );
 }
@@ -1404,12 +1355,9 @@ function useIssueMenu() {
     ]);
 }
 
-/** What a card takes to move: the pointer and keyboard handlers, and the line that says how. */
-type CardDrag = ReturnType<IssueDrag<Issue>["card"]> & { help: string };
-
 /** A card's or a row's own keys first (the menu key), then Space picks it up. */
-function withMenuKeys(menu: ReturnType<ReturnType<typeof useIssueMenu>>, drag: CardDrag) {
-  return (e: Parameters<CardDrag["onKeyDown"]>[0]) => {
+function withMenuKeys(menu: ReturnType<ReturnType<typeof useIssueMenu>>, drag: CardHandlers) {
+  return (e: Parameters<CardHandlers["onKeyDown"]>[0]) => {
     menu.onKeyDown(e);
     drag.onKeyDown(e);
   };
@@ -1418,19 +1366,25 @@ function withMenuKeys(menu: ReturnType<ReturnType<typeof useIssueMenu>>, drag: C
 /**
  * A task on the board, in three parts on the card's left edge: the title, whole; one line of facts; who has it and
  * the one thing it needs or does now. An agent waiting on a person gives the card its sky; while it works, its sweep.
+ * Memoized, its props the same from render to render (`onOpen` and `drag` included): while a card moves, the board
+ * renders on every place it passes, and a column of a hundred tasks would render each of them every time.
  */
-function IssueCard({
+const IssueCard = memo(function IssueCard({
   issue: i,
   selected,
-  onOpen,
+  onOpen: openNumber,
   drag,
+  help,
   picked,
   fields,
 }: {
   issue: Issue;
   selected: boolean;
-  onOpen: () => void;
-  drag: CardDrag;
+  /** Opens a task by its number. */
+  onOpen: (n: number) => void;
+  drag: CardHandlers;
+  /** The id of the line that says how to move it. */
+  help: string;
   picked: boolean;
   fields: IssuesView["fields"];
 }) {
@@ -1438,6 +1392,7 @@ function IssueCard({
   const { org } = useOrg();
   const color = useAssigneeColor();
   const { state, label, who, describedBy } = useTaskCard(i);
+  const onOpen = () => openNumber(i.number);
   const menu = useIssueMenu()(i, () => !selected && onOpen());
   return (
     <Link
@@ -1447,7 +1402,7 @@ function IssueCard({
       aria-label={label}
       aria-current={selected || undefined}
       aria-roledescription={t("issues.drag.role")}
-      aria-describedby={describedBy(drag.help)}
+      aria-describedby={describedBy(help)}
       draggable={drag.draggable}
       onDragStart={drag.onDragStart}
       onPointerDown={drag.onPointerDown}
@@ -1462,11 +1417,10 @@ function IssueCard({
       <CardFacts issue={i} fields={fields} />
       <CardResult issue={i} />
       <CardWho issue={i} state={state} assignee={fields.assignee} />
-      {state?.kind === "running" && <WorkSweep color={color(i) ?? "sky"} />}
       {who}
     </Link>
   );
-}
+});
 
 /**
  * The list, a table: one line of column names, then the groups as bands across it, every row's facts in the same
@@ -1668,7 +1622,6 @@ function IssueRows({
   fields: IssuesView["fields"];
   helpId: string;
 }) {
-  const menuOf = useIssueMenu();
   const entries = dnd.entries(g.id).filter((e) => !folded || (e.kind === "card" && e.state === "picked"));
   if (folded && entries.length === 0) return <ul className="issue-list issue-list--folded" data-drop={g.id} />;
   const shown = entries.some((e) => e.kind === "spot" || e.state !== "hidden");
@@ -1689,9 +1642,9 @@ function IssueRows({
               issue={i}
               selected={i.number === openNumber}
               picked={e.state === "picked"}
-              menu={menuOf(i, () => i.number !== openNumber && onOpen(i.number))}
-              drag={{ ...dnd.card(i, g.id), help: helpId }}
-              onOpen={() => onOpen(i.number)}
+              drag={dnd.card(i, g.id)}
+              help={helpId}
+              onOpen={onOpen}
               fields={fields}
             />
           </li>
@@ -1708,29 +1661,32 @@ function IssueRows({
 
 /**
  * A task in the list, from the card's parts: wide, a table's row (its number, its title on one line, each fact in its
- * column, who has it); narrow, stacked as a card, the number among the facts.
+ * column, who has it); narrow, stacked as a card, the number among the facts. Memoized as the card is (`IssueCard`).
  */
-function IssueRow({
+const IssueRow = memo(function IssueRow({
   issue: i,
   selected,
   picked,
-  menu,
   drag,
-  onOpen,
+  help,
+  onOpen: openNumber,
   fields,
 }: {
   issue: Issue;
   selected: boolean;
   picked: boolean;
-  menu: ReturnType<ReturnType<typeof useIssueMenu>>;
-  drag: CardDrag;
-  onOpen: () => void;
+  drag: CardHandlers;
+  /** The id of the line that says how to move it. */
+  help: string;
+  /** Opens a task by its number. */
+  onOpen: (n: number) => void;
   fields: IssuesView["fields"];
 }) {
   const { t } = useTranslation();
   const { org } = useOrg();
-  const color = useAssigneeColor();
   const { state, label, who, describedBy } = useTaskCard(i);
+  const onOpen = () => openNumber(i.number);
+  const menu = useIssueMenu()(i, () => !selected && onOpen());
   return (
     <Link
       to="/org/$orgId/issues/$number"
@@ -1738,7 +1694,7 @@ function IssueRow({
       className={cx("issue-list__row", selected && "is-on", picked && "is-picked")}
       aria-label={label}
       aria-roledescription={t("issues.drag.role")}
-      aria-describedby={describedBy(drag.help)}
+      aria-describedby={describedBy(help)}
       draggable={drag.draggable}
       onDragStart={drag.onDragStart}
       onPointerDown={drag.onPointerDown}
@@ -1761,8 +1717,7 @@ function IssueRow({
       <CardFacts issue={i} fields={fields} handed={false} />
       <CardWho issue={i} state={state} assignee={fields.assignee} />
       <span className="issue-sr">{t(`issues.status.${i.status}`)}</span>
-      {state?.kind === "running" && <WorkSweep color={color(i) ?? "sky"} />}
       {who}
     </Link>
   );
-}
+});

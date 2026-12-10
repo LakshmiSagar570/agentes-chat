@@ -22,6 +22,7 @@ import { isAgentOnlyDm, personAgentDmKey } from "../dms";
 import { ForbiddenError, NotFoundError, ValidationError } from "../errors";
 import { type Judge, triesToChangePermissions } from "../judge";
 import { can, getMembership, type Membership, requirePermission } from "../organizations";
+import { enqueue } from "../outbox";
 import { hasContact } from "../outside";
 import { isRightHandId, rightHandId } from "../right-hand";
 import { enqueueIndex, userVisibleChannels } from "../search";
@@ -395,8 +396,22 @@ export async function insertContextItem(tx: Executor, input: NewContextItem): Pr
   await enqueueIndex(tx, { orgId: input.orgId, kind: "context_item", sourceId: row.id });
   caches.contextPresence.delete(`${input.orgId}:`);
   if (row.kind === "rule" && row.agentId) caches.contextPresence.delete(rulesPresenceKey(row.orgId, row.agentId));
+  // A person's rule for one agent may hold for every agent: the right hand looks once the conversation moved on.
+  if (row.kind === "rule" && row.agentId && row.createdByKind === "person" && row.scopeType !== "person")
+    await enqueue(tx, {
+      orgId: row.orgId,
+      kind: RULE_SPREAD_JOB,
+      payload: { itemId: row.id },
+      dedupeKey: `${RULE_SPREAD_JOB}:${row.id}`,
+      runAt: new Date(Date.now() + RULE_SPREAD_DELAY_MS),
+      maxAttempts: 3,
+    });
   return row;
 }
+
+/** The right hand's look at a new rule (`right-hand-rules.ts`), queued with it. */
+export const RULE_SPREAD_JOB = "right_hand.rule_spread";
+const RULE_SPREAD_DELAY_MS = 15 * 60_000;
 
 /** Replaces `old` by a new version (history kept: `superseded_by`, archived). */
 export async function supersede(tx: Executor, old: ContextItem, next: NewContextItem): Promise<ContextItem> {
@@ -618,6 +633,13 @@ async function applyPlan(
 // ── Reading and editing (APIs: "What Ada knows") ────────────────────────────
 
 /**
+ * The conversations whose memory a person sees and edits (`userVisibleChannels`), closed code sessions included: their
+ * agents still recall it where everyone reads the session (ADR 0215 §19), so its people still see it.
+ */
+export const memoryVisibleChannels = (db: Database, orgId: string, userId: string) =>
+  userVisibleChannels(db, orgId, userId, { archived: "code" });
+
+/**
  * A person's preferences: theirs, and who reviews memory, except what the right hand keeps for one person (its
  * `remember` and its learning): nobody else reads that, admins included (ADR 0137).
  */
@@ -653,7 +675,7 @@ export async function listContextItems(
 ) {
   const membership = await requirePermission(db, actorId, orgId, "read");
   const [visible, seen] = await Promise.all([
-    userVisibleChannels(db, orgId, actorId),
+    memoryVisibleChannels(db, orgId, actorId),
     agentIdsSeen(db, actorId, orgId),
   ]);
   const rows = await db
@@ -695,7 +717,7 @@ export async function listAgentMemoryRows(
   options: { current?: boolean } = {},
 ) {
   const membership = await requirePermission(db, actorId, orgId, "read");
-  const [visible, agent] = await Promise.all([userVisibleChannels(db, orgId, actorId), getAgent(db, orgId, agentId)]);
+  const [visible, agent] = await Promise.all([memoryVisibleChannels(db, orgId, actorId), getAgent(db, orgId, agentId)]);
   const rows = await db
     .select()
     .from(contextItems)
@@ -718,7 +740,7 @@ export async function listAgentMemoryRows(
  */
 export async function listOrgMemoryRows(db: Database, actorId: string, orgId: string, limit = 300) {
   const membership = await requirePermission(db, actorId, orgId, "read");
-  const visible = await userVisibleChannels(db, orgId, actorId);
+  const visible = await memoryVisibleChannels(db, orgId, actorId);
   const rows = await db
     .select({ item: contextItems, agent: agents })
     .from(contextItems)
@@ -758,7 +780,7 @@ async function requireEdit(db: Database, actorId: string, item: ContextItem) {
   if (item.agentId) {
     const agent = await getAgent(db, item.orgId, item.agentId);
     if (agent && ownsAgent(agent, actorId, membership.roleIds)) {
-      if (item.channelIds?.length && !itemVisibleIn(item, await userVisibleChannels(db, item.orgId, actorId)))
+      if (item.channelIds?.length && !itemVisibleIn(item, await memoryVisibleChannels(db, item.orgId, actorId)))
         throw new NotFoundError("Item not found");
       return;
     }
@@ -772,7 +794,7 @@ async function requireEdit(db: Database, actorId: string, item: ContextItem) {
  */
 async function saidBy(db: Database, actorId: string, item: ContextItem) {
   if (!(await getMembership(db, actorId, item.orgId))) return false;
-  if (item.channelIds.length > 0 && !itemVisibleIn(item, await userVisibleChannels(db, item.orgId, actorId)))
+  if (item.channelIds.length > 0 && !itemVisibleIn(item, await memoryVisibleChannels(db, item.orgId, actorId)))
     return false;
   if (item.createdByKind === "person" && item.createdById === actorId) return true;
   const refs = item.evidence.filter((e) => e.type === "human" && UUID_REF.test(e.ref)).map((e) => e.ref);
@@ -1001,7 +1023,7 @@ export const isTeamWide = (i: Pick<ContextItem, "agentId" | "createdByKind" | "k
 /** "Memória do time": the current team memories a member may see (the channels they read). */
 export async function listTeamMemories(db: Database, actorId: string, orgId: string) {
   await requirePermission(db, actorId, orgId, "read");
-  const visible = await userVisibleChannels(db, orgId, actorId);
+  const visible = await memoryVisibleChannels(db, orgId, actorId);
   const items = await db
     .select()
     .from(contextItems)
@@ -1104,7 +1126,7 @@ export async function revertMemoryChange(
 ) {
   const item = await loadItem(db, orgId, itemId);
   const membership = await requirePermission(db, actorId, orgId, "read");
-  const visible = await userVisibleChannels(db, orgId, actorId);
+  const visible = await memoryVisibleChannels(db, orgId, actorId);
   const rightHands = item.agentId ? await isRightHandId(db, orgId, item.agentId) : false;
   if (!itemVisibleIn(item, visible) || !seesPreference(membership, actorId, item, rightHands))
     throw new NotFoundError("Item not found");

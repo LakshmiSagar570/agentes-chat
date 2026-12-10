@@ -53,7 +53,7 @@ describe("Definir status", () => {
   test("a suggestion fills the line, its end and how you appear; Salvar sends them to the account row", async () => {
     const { state } = await go(`c/${ENG_ID}`);
     // Nothing written: the row says how I appear.
-    expect(account().querySelector(".sidebar__user-line")?.textContent).toBe("Online");
+    expect(account().querySelector(".sidebar__user-line")?.textContent).toBe("Disponível");
     expect(badgeOf(account())).toBe("online");
     const dialog = await openDialog();
     expect(dialog.textContent).toContain("Como as pessoas te veem");
@@ -128,7 +128,7 @@ describe("Definir status", () => {
     await click(within(dialog).getByRole("button", { name: "Limpar status" }));
     await settle(4);
     expect(setStatusCalls(state)[1]).toEqual([ORG_ID, { availability: "auto", status: null }]);
-    expect(account().querySelector(".sidebar__user-line")?.textContent).toBe("Online");
+    expect(account().querySelector(".sidebar__user-line")?.textContent).toBe("Disponível");
   });
 
   test("Aparecer como alone: hidden, the preview says others see you offline; the toast, how you appear", async () => {
@@ -153,7 +153,7 @@ describe("Definir status", () => {
     ]);
     await go(`c/${ENG_ID}`, state);
     // Its time is up: how I appear instead.
-    expect(account().querySelector(".sidebar__user-line")?.textContent).toBe("Online");
+    expect(account().querySelector(".sidebar__user-line")?.textContent).toBe("Disponível");
   });
 });
 
@@ -258,8 +258,8 @@ describe("where a status shows", () => {
     const ada = within(nav()).getByRole("link", { name: /^Ada/ });
     expect(ada.getAttribute("title")).toContain("Respondendo no #eng");
     expect(ada.textContent).not.toContain("💬");
-    // At work: its face wears the orbit, never a red "Ocupado" badge (ADR 0084 addendum).
-    expect(ada.querySelector(".ac-orbit > .ac-avatar")).not.toBeNull();
+    // At work: its face wears its aura, never a red "Ocupado" badge (ADR 0084 addendum).
+    expect(ada.querySelector(".ac-avatar--running > .ac-aura")).not.toBeNull();
     expect(badgeOf(ada)).toBeUndefined();
     const atlas = within(nav()).getByRole("link", { name: /^Atlas/ });
     expect(atlas.getAttribute("title")).toContain("Deploy da v2 em staging");
@@ -368,8 +368,8 @@ describe("where a status shows", () => {
     await go(`c/${ENG_ID}`, working);
     const ada = () => within(nav()).getByRole("link", { name: /^Ada/ });
     expect(ada().getAttribute("data-presence")).toBe("working");
-    // At work its face wears the orbit, which says it: no "working" badge on it.
-    expect(ada().querySelector(".ac-orbit > .ac-avatar")).not.toBeNull();
+    // At work its face wears its aura, which says it: no "working" badge on it.
+    expect(ada().querySelector(".ac-avatar--running > .ac-aura")).not.toBeNull();
     expect(badgeOf(ada())).toBeUndefined();
     cleanup();
 
@@ -389,7 +389,7 @@ describe("where a status shows", () => {
     );
     await settle();
     expect(ada().getAttribute("data-presence")).toBe("working");
-    expect(ada().querySelector(".ac-orbit > .ac-avatar")).not.toBeNull();
+    expect(ada().querySelector(".ac-avatar--running > .ac-aura")).not.toBeNull();
     expect(badgeOf(ada())).toBeUndefined();
   });
 });

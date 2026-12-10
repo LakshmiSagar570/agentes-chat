@@ -337,6 +337,14 @@ describe("the form", () => {
     expect(draftChanges(r, { ...d, kind: "event" }, saved)).toEqual({
       trigger: { type: "event", event: "sentry.issue_created" },
     });
+    // A GitHub pull request routine sends its filters, and its filters alone count as a change of its trigger.
+    const pr = routine({ id: "pr", trigger: { type: "event", event: "github.pr_comment", github: d.github } });
+    const prDraft = draftOf(pr, SP, today);
+    expect(draftChanges(pr, prDraft, saved)).toEqual({});
+    const narrowed = { ...prDraft.github, repos: ["octo-org/app"], maxRunsPerPr: 2 };
+    expect(draftChanges(pr, { ...prDraft, github: narrowed }, saved)).toEqual({
+      trigger: { type: "event", event: "github.pr_comment", github: narrowed },
+    });
     // A prompt the viewer can't see is never sent.
     const hidden = routine({ id: "h", prompt: null });
     expect(draftChanges(hidden, draftOf(hidden, SP, today), saved)).toEqual({});
@@ -534,6 +542,12 @@ describe("the rule in words (the web's sentence, on the phone)", () => {
     expect(ruleSentence(t, "pt-BR", defaultRule(SP, new Date(2026, 9, 28, 15)), now, false)).toBe(
       "Toda semana, qua, às 09:00",
     );
+  });
+
+  test("its times in the reader's language's clock, as the web's", async () => {
+    const t = await translator("en");
+    const monthly: RecurrenceRule = { ...base, freq: "monthly", byMonthDay: [1], times: ["08:00", "17:30"] };
+    expect(ruleSentence(t, "en", monthly, now, false)).toBe("Every month on day 1, at 8:00 AM and 5:30 PM");
   });
 
   test("a proposed agent's routine: its rule in words, else the schedule as the agent wrote it", async () => {

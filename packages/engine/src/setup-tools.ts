@@ -1,14 +1,16 @@
-import { holdEvents, type PubSub } from "@agenteschat/adapters";
+import { createMemoryPubSub, holdEvents, type PubSub } from "@agenteschat/adapters";
 import { and, count, eq, inArray, isNull, or, schema, sql } from "@agenteschat/db";
 import { isKnownProvider, PROVIDERS } from "@agenteschat/providers";
 import { ROUTINE_PROMPT_MAX } from "@agenteschat/tokens/routines";
-import { actWithUndo, publishMessageActions } from "./agent-actions";
+import { actWithUndo, recordAgentActions } from "./agent-actions";
 import {
   AGENT_PROPOSAL_CARD,
   type AgentProposalCard,
   agentsLike,
   agentsLikeText,
+  askAgentProposal,
   checkAgentDraft,
+  createProposedAgent,
   deciderCanOpen,
   mayCreateAgents,
   type SuggestedAi,
@@ -16,6 +18,7 @@ import {
   supersedeOlderProposals,
 } from "./agent-proposals";
 import { agentsByHandle, getAgentCached } from "./agents";
+import { accountDisplayName } from "./ai-accounts/name";
 import type { AiStatusDeps } from "./ai-status";
 import { AGENT_LOOK } from "./appearance";
 import { listApprovals } from "./approvals";
@@ -27,16 +30,12 @@ import type { ServerProbe } from "./connectors/oauth-mcp";
 import { MCP_PRESETS, presetForServer } from "./connectors/presets";
 import { CONNECTOR_NAMES } from "./connectors/sites";
 import { cardPlace, NO_PERSON_READS } from "./consultations";
-import { ownWords } from "./context/learn";
-import {
-  askedWords,
-  decideProposal,
-  proposeSettings,
-  queueSettle,
-  type SettingsProposalCard,
-} from "./context/proposals";
+import { askedActionLater, askedFor, settleRequested } from "./context/asked";
+import { askedWords, proposeSettings } from "./context/proposals";
 import type { ContextDeps } from "./context/summaries";
+import { showRows } from "./context/tools";
 import { publishMessageCreated } from "./events";
+import { explainTools } from "./explain-tools";
 import { editDistance, firstOf } from "./format";
 import { insertMessage, messageView, parseMentionHandles } from "./messages";
 import { adminsOf } from "./notification-producers";
@@ -47,25 +46,30 @@ import { personBehindCall, relayedRefusal, relayedRequest } from "./requester";
 import { isRightHand } from "./right-hand";
 import { queueRightHandLook } from "./right-hand-approvals";
 import { liveLodiSwitches } from "./right-hand-lane";
-import { type LodiPrefsPatch, setLodiPrefs } from "./right-hand-prefs";
+import { type LodiPrefsPatch, readLodiPrefs, setLodiPrefs } from "./right-hand-prefs";
 import { bodyCode } from "./run-tools";
 import { REPORT_SCHEMA, SCHEDULE_INPUT } from "./schedule-tools";
-import { deletes, type WantedLine } from "./settings-proposals";
+import type { WantedLine } from "./settings-proposals";
 import { speechOwnerIn } from "./speech-settings";
+import { CREATED_AGENT_ACTION } from "./surfaces/config";
+import { DONE_ON_SURFACE, notSaidOnSurface, surfaceSetup, undoOnSurface, waitsInApp } from "./surfaces/setup-words";
 import { noAgentText } from "./team";
 import { OFFER_ANSWERS_TOOL, PROPOSE_TEAM_SCHEMA_PERSONAL, PROPOSE_TEAM_TOOL, teamTools } from "./team-proposals";
 import { SET_TEAM_WEEK_TOOL } from "./team-week";
 import { OFFER_CONNECT_APP_TOOL } from "./tools/connector-first";
 import { APPROVAL_TTL_MS } from "./tools/gateway";
 import type { ToolContext, ToolDefinition, ToolOutput, ToolSource } from "./tools/types";
+import { whyNoAnswerTool } from "./why-no-answer";
 import {
   actNow,
+  askWorkspaceAction,
   changesThisRun,
   INVITE_ACTION,
   MAX_ACTIONS_PER_RUN,
   MAX_INVITES_PER_CARD,
   offerWorkspaceAction,
   type ServerLinks,
+  WORKSPACE_ACTION_KIND,
   workspaceAction,
   workspaceActionTool,
 } from "./workspace-actions";
@@ -166,8 +170,6 @@ export const MAX_CARDS_PER_RUN = 3;
 export const MAX_CARDS_PER_RUN_RIGHT_HAND = 10;
 /** A settings card's `bodyCode` (`chat.body.settings_proposal`, with `names`). */
 export const SETTINGS_PROPOSAL_CARD = "settings_proposal";
-/** An agent's own settings card's `bodyCode` (`chat.body.settings_request`): no names, it is the author's. */
-export const SETTINGS_REQUEST_CARD = "settings_request";
 export const MAX_CHANNELS_PER_RUN = 5;
 /** A Connect card's `bodyCode` (the apps say it with `chat.body.action_connect_ai`). */
 export const CONNECT_AI_CARD = "action_connect_ai";
@@ -489,8 +491,11 @@ const aiWords = (ai: SuggestedAi) =>
  */
 export function createSetupToolSource(deps: {
   pubsub?: PubSub;
-  /** The model gateway's key check, for the AI a proposed agent starts with. */
-  ai?: { gateway: AiStatusDeps["gateway"] };
+  /**
+   * The model gateway's key check, for the AI a proposed agent starts with; and computers' status, without which
+   * `why_no_answer` would count every agent on a plan as ready.
+   */
+  ai?: Pick<AiStatusDeps, "gateway" | "machines">;
   /** Reads the schedule of the routine a proposed agent comes with (cron needs none). */
   context?: ContextDeps;
   /** What this server connects, so a card never offers a service it can't (none: the whole catalog). */
@@ -500,6 +505,38 @@ export function createSetupToolSource(deps: {
   /** Asks an MCP server by address how it signs in (`probeMcpServer`), for its Connect card. */
   probe?: (url: string) => Promise<ServerProbe>;
 }): ToolSource {
+  /**
+   * A proposal a surface turn posted at the person's own words, made at once as them ("Criar" on its card), with a
+   * receipt whose Undo archives the agent. One they may not create goes to whoever may, as "Pedir a um admin" does.
+   */
+  const createOnSurface = async (ctx: ToolContext, person: string, messageId: string): Promise<ToolOutput> => {
+    const pubsub = deps.pubsub ?? createMemoryPubSub();
+    if (!(await mayCreateAgents(ctx.db, ctx.orgId, person))) {
+      await askAgentProposal({ db: ctx.db, pubsub }, person, ctx.orgId, messageId);
+      return {
+        content:
+          "Nothing was made: they may not create agents here, so it went to whoever may (an admin or an owner), who creates it in the agentes.chat app. Say so in one line.",
+      };
+    }
+    const made = await createProposedAgent(
+      { db: ctx.db, pubsub, gateway: deps.ai?.gateway },
+      person,
+      ctx.orgId,
+      messageId,
+    );
+    const { agent } = made;
+    await recordAgentActions(ctx.db, ctx, [
+      {
+        kind: WORKSPACE_ACTION_KIND,
+        target: { type: "agent", id: agent.id, title: agent.name },
+        params: { action: CREATED_AGENT_ACTION, name: agent.name, handle: agent.handle },
+      },
+    ]);
+    return {
+      content: `Made at once, as they asked: @${agent.handle} (${agent.name}).${made.ai === "none" ? " It has no AI to think with yet." : ""} ${undoOnSurface()}`,
+      data: { agentProposal: { messageId }, agentId: agent.id },
+    };
+  };
   const tools: ToolDefinition[] = [
     {
       name: OFFER_CONNECT_AI_TOOL,
@@ -807,6 +844,17 @@ export function createSetupToolSource(deps: {
           const forUserId = await personBehindCall(ctx);
           const like = input.also_new === true ? [] : await agentsLike(ctx.db, ctx.orgId, [input], forUserId);
           if (like.length > 0) return { content: agentsLikeText(like, PROPOSE_AGENT_TOOL) };
+          const onSurface = forUserId ? await surfaceSetup(ctx) : null;
+          const asked = onSurface
+            ? await askedFor(
+                deps.context,
+                ctx,
+                onSurface.person,
+                `A new agent, ${str(input.name)} (@${str(input.handle).replace(/^@/, "")}): ${why}`,
+              )
+            : null;
+          if (onSurface && asked === "no") return notSaidOnSurface(onSurface.name, "a new agent");
+          const makeNow = asked === "yes" ? onSurface : null;
           // The right hand's card goes to whoever may create agents when the person who asked can't ("Pedir a um admin").
           const rightHand = isRightHand(await getAgentCached(ctx.db, ctx.orgId, ctx.agentId));
           if (!rightHand && !(await deciderCanOpen(ctx.db, ctx.orgId, at.channelId))) {
@@ -840,16 +888,21 @@ export function createSetupToolSource(deps: {
             ...at,
             author: { type: "agent", agentId: ctx.agentId, runId: ctx.runId, hop: await hopOf(ctx) },
             body: `Proposed a new agent, ${draft.name}: ${why}`,
-            meta: { ...bodyCode(AGENT_PROPOSAL_CARD, { name: draft.name }), actionCard: card },
+            meta: {
+              ...bodyCode(AGENT_PROPOSAL_CARD, { name: draft.name }),
+              actionCard: card,
+              ...(makeNow ? DONE_ON_SURFACE : {}),
+            },
           });
           if (deps.pubsub) await publishMessageCreated(deps.pubsub, messageView(message));
           await supersedeOlderProposals({ db: ctx.db, pubsub: deps.pubsub }, message, draft.handle);
+          if (makeNow) return await createOnSurface(ctx, makeNow.person, message.id);
           await queueRightHandLook(ctx.db, ctx.orgId, message.id, forUserId);
           const asks = rightHand
             ? " The person who asked can't create agents: the card lets them send it to an admin or owner, who creates it."
             : " The person who asked can't create agents: an admin or owner reviews it.";
           return {
-            content: `Posted the proposal of ${draft.name} (@${draft.handle}). A person creates it from the card, in one click or after reviewing it: nothing exists until they do, and you'll be told what they decided and what it got.${(await mayCreateAgents(ctx.db, ctx.orgId, forUserId)) ? "" : asks}${draft.routine ? ` Its routine «${draft.routine.name}» runs: ${draft.routine.description}.` : ""} Suggested AI: ${aiWords(draft.ai)}.`,
+            content: `Posted the proposal of ${draft.name} (@${draft.handle}). A person creates it from the card, in one click or after reviewing it: nothing exists until they do, and you'll be told what they decided and what it got.${(await mayCreateAgents(ctx.db, ctx.orgId, forUserId)) ? "" : asks}${draft.routine ? ` Its routine «${draft.routine.name}» runs: ${draft.routine.description}.` : ""} Suggested AI: ${aiWords(draft.ai)}.${onSurface ? waitsInApp(onSurface.name) : ""}`,
             data: { agentProposal: { messageId: message.id } },
           };
         } catch (error) {
@@ -860,7 +913,7 @@ export function createSetupToolSource(deps: {
     {
       name: PROPOSE_REMOVE_AGENTS_TOOL,
       description:
-        "Propose archiving teammates out of the whole workspace (or deleting them for good), never out of one channel (that is propose_settings_change with `leave`), with one card in this conversation that lists them all: whoever may archive or delete agents applies it from the card as themselves, all at once or leaving some out, and archiving has Undo. A person who can't sends it from the card to an admin. Use it when someone asks to archive, delete or start the team over ('apaga os outros agentes'), or to remove them from the workspace. Never you or the workspace's assistant. Nothing changes until someone clicks: never say it is done. To rebuild the team after, propose the new agents with propose_agent.",
+        "Archive teammates out of the whole workspace (or delete them for good), never out of one channel (that is propose_settings_change with `leave`). Use it when someone asks to archive, delete or start the team over ('apaga os outros agentes'), or to remove them from the workspace. Archiving is done as soon as you call this, with Undo, when the person who asked may archive agents. Deleting always waits for one click, since nothing undoes it. Never you or the workspace's assistant. The result says what happened: say that and no more. To rebuild the team after, propose the new agents with propose_agent.",
       scope: SETUP_SCOPE,
       inputSchema: {
         type: "object",
@@ -914,47 +967,18 @@ export function createSetupToolSource(deps: {
             else targets.push({ agentId: row.id, lines: [{ field, to: true }] });
           }
           if (targets.length === 0) return { content: `Nothing to propose: ${left.join("; ")}.`, isError: true };
-          const at = await cardPlace(ctx);
-          if (!at) return NOBODY_READS;
-          const full = await cardsLeft(ctx);
-          if (full) return full;
           const { proposals, skipped } = await proposeSettings(
             { db: ctx.db },
             { orgId: ctx.orgId, agentId: ctx.agentId, targets, rationale: reason, requesterId: forUserId },
           );
-          if (proposals.length === 0) return { content: `Nothing to propose. ${skipped.join(" ")}`, isError: true };
-          const card: SettingsProposalCard = {
-            kind: "settings_proposal",
-            forUserId,
-            proposalIds: proposals.map((p) => p.id),
-          };
-          const who = proposals.map((p) => named.rows.find((r) => r.id === p.agentId)?.name ?? "").join(", ");
-          const message = await insertMessage(ctx.db, {
-            orgId: ctx.orgId,
-            ...at,
-            author: { type: "agent", agentId: ctx.agentId, runId: ctx.runId, hop: await hopOf(ctx) },
-            body: `Proposed ${field === "delete" ? "deleting" : "archiving"} ${who}: ${reason}`,
-            meta: { ...bodyCode(SETTINGS_PROPOSAL_CARD, { names: who }), actionCard: card },
-          });
-          if (deps.pubsub) await publishMessageCreated(deps.pubsub, messageView(message));
-          // The review weighs it (ADR 0219): deleting only when the person asked for it in so many words, and never
-          // without a review when they can't make it themselves or the run read outside content.
-          const origin = proposals.some((p) => !p.canDecide)
-            ? "asked_other"
-            : (await ownWords(ctx)) === forUserId
-              ? "asked"
-              : "outside";
-          await queueSettle(
-            ctx.db,
-            ctx.orgId,
-            proposals.map((p) => p.id),
-            origin,
-            await askedWords(ctx.db, ctx, forUserId),
-          );
-          return {
-            content: `Posted the card to ${field} ${who}; a quick review applies it in a moment if it makes sense; its card shows the outcome.${[...left, ...skipped].length ? ` Left off: ${[...left, ...skipped].join("; ")}.` : ""} To ${(await isPersonalWorkspace(ctx.db, ctx.orgId)) ? "set up new agents" : "rebuild the team"}, propose the new agents now with propose_agent.`,
-            data: { actionCard: { messageId: message.id } },
-          };
+          if (proposals.length === 0) return { content: `Nothing to change. ${skipped.join(" ")}`, isError: true };
+          const words = await askedWords(ctx.db, ctx, forUserId);
+          const asked = { db: ctx.db, pubsub: deps.pubsub, context: deps.context };
+          const settled = await settleRequested(asked, ctx, forUserId, proposals, words);
+          const off = [...left, ...skipped];
+          const next = (await isPersonalWorkspace(ctx.db, ctx.orgId)) ? "set up new agents" : "rebuild the team";
+          const content = `${settled.content}${off.length ? ` Left out: ${off.join("; ")}.` : ""} To ${next}, propose the new agents now with propose_agent.`;
+          return await showRows(deps, ctx, forUserId, { ...settled, content, text: reason });
         } catch (error) {
           return failed(error);
         }
@@ -1143,6 +1167,8 @@ export function createSetupToolSource(deps: {
     ...rightHandCards(deps),
     ...teamTools({ ...deps, cardsLeft, hopOf }),
     workspaceActionTool({ ...deps, cardsLeft, hopOf }),
+    whyNoAnswerTool(deps),
+    ...explainTools(deps),
   ];
   return {
     name: "setup",
@@ -1201,17 +1227,17 @@ function inviteInput(input: Record<string, unknown>): { why: string; emails: str
 }
 
 const RIGHT_HAND_INVITES_PERSONAL =
-  "Offer to invite someone the person trusts (family, a partner, someone who helps them) to this workspace with a card in this conversation that lists every address: a person who may invite sends them with one tap on the card, as themselves. You send nothing. Use it when they ask to invite or add someone by email, never on your own.";
+  "Offer to invite someone the person trusts (family, a partner, someone who helps them) to this workspace with a card in this conversation that lists every address: a person who may invite sends them with one tap on the card, as themselves. You send nothing, except on an outside chat, where no card shows: there they are sent at once when the person asked in their own words, with Undo. Use it when they ask to invite or add someone by email, never on your own.";
 
 /**
  * The right hand's `offer_invites`: the catalog's invite card (`INVITE_ACTION`), with every address and role on it,
  * sent in one tap by whoever may invite, as themselves. Every other agent's card opens the invite dialog.
  */
-function rightHandInvites(deps: { pubsub?: PubSub }): ToolDefinition {
+function rightHandInvites(deps: { pubsub?: PubSub; server?: ServerLinks; context?: ContextDeps }): ToolDefinition {
   return {
     name: OFFER_INVITES_TOOL,
     description:
-      "Offer to invite people to the workspace with a card in this conversation that lists every address and the roles each gets (`roles`, only when the person named them). A person who may invite sends them with one tap on the card, as themselves, and one who can't sends the card on to whoever may. You send nothing. Use it when someone asks to invite or add people by email.",
+      "Offer to invite people to the workspace with a card in this conversation that lists every address and the roles each gets (`roles`, only when the person named them). A person who may invite sends them with one tap on the card, as themselves, and one who can't sends the card on to whoever may. You send nothing, except on an outside chat, where no card shows: there they are sent at once when the person asked in their own words, with Undo. Use it when someone asks to invite or add people by email.",
     scope: SETUP_SCOPE,
     inputSchema: {
       type: "object",
@@ -1237,8 +1263,57 @@ function rightHandInvites(deps: { pubsub?: PubSub }): ToolDefinition {
         if (!person || !a) return ONLY_A_PERSON_INVITES;
         const resolved = await a.resolve(ctx, person, { emails: asked.emails, roles: input.roles ?? [] });
         if (typeof resolved === "string") return { content: resolved, isError: true };
+        const onSurface = await surfaceSetup(ctx);
+        const roles = resolved.words.roles ? ` (roles: ${resolved.words.roles})` : "";
+        const said = onSurface
+          ? await askedFor(
+              deps.context,
+              ctx,
+              person,
+              `Invite ${resolved.words.emails}${roles}`,
+              resolved.words.emails ?? "",
+            )
+          : null;
+        if (onSurface && said === "no") return notSaidOnSurface(onSurface.name, "an invitation");
+        if (onSurface && said === "yes") {
+          // Each call emails people outside the workspace: one turn sends at most what `workspace_action` may change.
+          if ((await changesThisRun(ctx)) >= MAX_ACTIONS_PER_RUN)
+            return { content: `You already made ${MAX_ACTIONS_PER_RUN} changes in this turn.`, isError: true };
+          // The invite card's own run, as the person: their right to invite, the workspace's sign-up rules and
+          // who is already in it or invited decide, as on the card.
+          const done = await actNow(deps, ctx, person, a, resolved.input, { undo: true });
+          if ("refused" in done) {
+            // As the card's "Pedir a quem pode": it goes to whoever may invite, and stays off the chat.
+            const out = await offerWorkspaceAction(
+              { ...deps, cardsLeft, hopOf },
+              ctx,
+              person,
+              a,
+              resolved,
+              asked.why,
+              done.refused,
+              DONE_ON_SURFACE,
+            );
+            const messageId = (out.data as { actionCard?: { messageId?: string } } | undefined)?.actionCard?.messageId;
+            if (out.isError || !messageId)
+              return { content: `Nobody was invited: ${done.refused} Say so in one line.`, isError: true };
+            await askWorkspaceAction({ db: ctx.db, pubsub: deps.pubsub }, person, ctx.orgId, messageId);
+            return {
+              content: `Nobody was invited yet: ${done.refused} It went to whoever may invite (an admin or an owner), who sends it from the agentes.chat app. Say so in one line.`,
+            };
+          }
+          const left = [
+            done.words.already_member ? `already in the workspace: ${done.words.already_member}` : "",
+            done.own?.already_invited ? `already invited: ${done.own.already_invited}` : "",
+            done.words.invalid_email ? `not an address: ${done.words.invalid_email}` : "",
+          ].filter(Boolean);
+          return {
+            content: `Invited at once, as they asked: ${done.words.invited}.${left.length ? ` Left out: ${left.join("; ")}.` : ""} Each gets an email to join. ${undoOnSurface()}`,
+          };
+        }
         const out = await offerWorkspaceAction({ ...deps, cardsLeft, hopOf }, ctx, person, a, resolved, asked.why);
-        return { ...out, content: out.content.replace(`Posted a card to ${INVITE_ACTION}`, "Posted the invite card") };
+        const content = out.content.replace(`Posted a card to ${INVITE_ACTION}`, "Posted the invite card");
+        return { ...out, content: `${content}${onSurface && !out.isError ? waitsInApp(onSurface.name) : ""}` };
       } catch (error) {
         return failed(error);
       }
@@ -1254,15 +1329,15 @@ const SETUP_TOOLS_PERSONAL: Record<string, string> = {
   [PROPOSE_AGENT_TOOL]:
     "Propose a new agent for this person with one card in this conversation: a person creates it in one click (or reviews and edits it first), or says no. Use it when someone asks for a new agent or bot, or when work needs a role none of their agents has. Put in this one call everything the request implies, so the agent works as soon as it is created: its access to the connected apps and to the asker's own mailbox (by its address) when the job reads or sends their email, and `routine` when the job runs on a schedule ('todo dia ao meio-dia'). It lives in its DM with the person: leave `channels` out, unless they asked for it in a group conversation (a channel). It creates nothing: never say the agent exists until you are told it was created. The card suggests an AI for it by itself.",
   [PROPOSE_REMOVE_AGENTS_TOOL]:
-    "Propose archiving agents out of the whole workspace (or deleting them for good), never out of one channel (that is propose_settings_change with `leave`), with one card in this conversation that lists them all: whoever may archive or delete agents applies it from the card as themselves, all at once or leaving some out, and archiving has Undo. A person who can't sends it from the card to an admin. Use it when someone asks to archive, delete or start their agents over ('apaga os outros agentes'), or to remove them from the workspace. Never you or the workspace's assistant. Nothing changes until someone clicks: never say it is done. To set up new agents after, propose them with propose_agent.",
+    "Archive agents out of the whole workspace (or delete them for good), never out of one channel (that is propose_settings_change with `leave`). Use it when someone asks to archive, delete or start their agents over ('apaga os outros agentes'), or to remove them from the workspace. Archiving is done as soon as you call this, with Undo, when the person who asked may archive agents. Deleting always waits for one click, since nothing undoes it. Never you or the workspace's assistant. The result says what happened: say that and no more. To set up new agents after, propose them with propose_agent.",
   [OFFER_INVITES_TOOL]:
     "Offer to invite someone the person trusts (family, a partner, someone who helps them) to this workspace with a card in this conversation: its button opens the app's invite dialog with these addresses filled in, as members. A person who may invite sends it there (and may change roles); you send nothing. Use it when they ask to invite or add someone by email, never on your own.",
   [PROPOSE_SETTINGS_TOOL]:
-    "Change agents' settings with one card in this conversation: the model and its effort, the AI account it thinks with, its monthly budget, its owner, who may talk to it, the channels it joins or leaves (`leave` removes an agent from a channel, and it stays in the workspace) and whether it answers there without a mention, the skills it has on, its name, its look, its department, who it reports to, archiving it, or when it asks a person before acting (approvals: its own confirm card). A change the person who asked may make, with nothing read from outside this turn, applies at once with Undo. Any other waits on the card for who may make it, and one they can't make they send from there. The result says which: never say it is done before it does. Instructions, a role or apps go through propose_instruction_change.",
+    "Change agents' settings, another's or your own: the model and its effort, the AI account it thinks with, its monthly budget, its owner, who may talk to it, the channels it joins or leaves (`leave` removes an agent from a channel, and it stays in the workspace) and whether it answers there without a mention, the skills it has on, its name, its look, its department, who it reports to, archiving it, or when it asks a person before acting (approvals: its own confirm card). What the person who asked may change is made as soon as you call this, with Undo: change only what they asked for. The result says what happened: say that and no more. Instructions, a role or apps go through propose_instruction_change.",
   [OFFER_ANSWERS_TOOL]:
     "Ask the person one short question with answers to tap under it, in this conversation: each tap sends the answer as their own message (several at once with `multiple`), and they can always type instead. Use it for the questions that set their agents up (what they want help with, what takes most of their time, when they want to hear from their agents), one per turn, with `step` and `of` ('Pergunta 2 de 3'). The question shows as your message: write nothing else in this turn and end it. Their answer comes as their next message.",
   [PROPOSE_TEAM_TOOL]:
-    "Propose several agents for this person with ONE card in this conversation: each agent with its face, name, role, a line on what it does, 1 to 3 routines, plus 1 or 2 skills, a line on what waits for the person's approval and your own weekly look at how their agents did. Each agent lives in its DM with the person, where its routines report: leave its `channel` out, unless they asked for a group conversation for it (a new channel is then created with them). Whoever may create agents creates them all in one click on the card, adjusts an agent first or dismisses it. Use it to set up or redo their agents (2 to 4 agents usually), never one propose_agent card per agent then. Nothing exists until they click: never say it does. A newer card here replaces the open one.",
+    "Propose several agents for this person with ONE card in this conversation: each agent with its face, name, role, a line on what it does, 1 to 3 routines, plus 1 or 2 skills, and a line on what waits for the person's approval. Each agent lives in its DM with the person, where its routines report: leave its `channel` out, unless they asked for a group conversation for it (a new channel is then created with them). Whoever may create agents creates them all in one click on the card, adjusts an agent first or dismisses it. Use it to set up or redo their agents (2 to 4 agents usually), never one propose_agent card per agent then. Nothing exists until they click: never say it does. A newer card here replaces the open one.",
 };
 
 /** Posts an agent's card where it goes (`cardPlace`) and announces it. */
@@ -1302,7 +1377,7 @@ async function rolesByName(ctx: ToolContext, wanted: string[]): Promise<string[]
  * for them, people's ownership, roles and removal, and every other screen by an "Abrir" card. Each is applied by
  * whoever clicks, checked at the click, with the confirmation that screen asks for; it decides and moves nothing itself.
  */
-function rightHandCards(deps: { pubsub?: PubSub }): ToolDefinition[] {
+function rightHandCards(deps: { pubsub?: PubSub; context?: ContextDeps }): ToolDefinition[] {
   const ownSwitches = liveOwnSwitches();
   return [
     {
@@ -1395,6 +1470,7 @@ function rightHandCards(deps: { pubsub?: PubSub }): ToolDefinition[] {
           if (!forUserId) return { content: "Only a person's request can propose changing people.", isError: true };
           const changes = (Array.isArray(input.changes) ? input.changes : []) as Record<string, unknown>[];
           const rows: MemberChangeRow[] = [];
+          const roleWords = new Map<MemberChangeRow, string>();
           for (const change of changes) {
             const found = await findMember(ctx, str(change.person), { includeBlocked: true });
             if (found.length !== 1)
@@ -1414,7 +1490,18 @@ function rightHandCards(deps: { pubsub?: PubSub }): ToolDefinition[] {
               if (typeof add === "string") return { content: add, isError: true };
               const take = await rolesByName(ctx, names(change.remove_roles));
               if (typeof take === "string") return { content: take, isError: true };
-              if (add.length || take.length) rows.push({ ...who, addRoleIds: add, removeRoleIds: take });
+              if (add.length || take.length) {
+                const row = { ...who, addRoleIds: add, removeRoleIds: take };
+                rows.push(row);
+                // "+ Marketing, − Vendas", as the card and its receipt say it.
+                roleWords.set(
+                  row,
+                  [
+                    ...names(change.add_roles).map((n) => `+ ${n}`),
+                    ...names(change.remove_roles).map((n) => `− ${n}`),
+                  ].join(", "),
+                );
+              }
             }
           }
           if (rows.length === 0)
@@ -1423,7 +1510,30 @@ function rightHandCards(deps: { pubsub?: PubSub }): ToolDefinition[] {
           // 2026-11-07); ownership and removal stay on the card, with the members screen's own confirmation.
           const applied: string[] = [];
           const giving = workspaceAction("set_member_roles");
-          if (giving && (await ownWords(ctx)) === forUserId) {
+          // The people as found (`findMember`), not as the agent named them: an email it wrote is no new address.
+          const given = [...roleWords].map(([r, change]) => `${r.name}: ${change}`).join("\n");
+          const asked =
+            giving && roleWords.size > 0
+              ? await askedFor(deps.context, ctx, forUserId, `People's roles:\n${given}`)
+              : "no";
+          const onSurface = await surfaceSetup(ctx);
+          if (onSurface && roleWords.size > 0 && asked === "no")
+            return notSaidOnSurface(onSurface.name, "a change to people's roles");
+          const later: string[] = [];
+          if (giving && asked === "busy")
+            for (const [r, change] of roleWords) {
+              if (!("addRoleIds" in r)) continue;
+              await askedActionLater(ctx, forUserId, {
+                id: giving.id,
+                input: { userId: r.userId, name: r.name, add: r.addRoleIds, remove: r.removeRoleIds },
+                words: { name: r.name, change },
+                why: str(input.why),
+                change: `${giving.id}: ${r.name}: ${change}`,
+              });
+              later.push(`${r.name} (${change})`);
+              rows.splice(rows.indexOf(r), 1);
+            }
+          if (giving && asked === "yes") {
             for (const r of [...rows]) {
               if (!("addRoleIds" in r)) continue;
               // The turn's cap on changes made at once (`workspace_action`'s too): the rest waits on the card.
@@ -1439,8 +1549,35 @@ function rightHandCards(deps: { pubsub?: PubSub }): ToolDefinition[] {
               rows.splice(rows.indexOf(r), 1);
             }
           }
-          const now = applied.length ? `Applied at once, with Undo under your reply: ${applied.join("; ")}.` : "";
-          if (rows.length === 0) return { content: `${now} Say it is done.` };
+          const now = [
+            ...(applied.length
+              ? [`Applied at once${onSurface ? "" : ", with Undo under your reply"}: ${applied.join("; ")}.`]
+              : []),
+            ...(later.length
+              ? [
+                  `Being changed: ${later.join("; ")} take effect right after your reply, with one line and Undo. Say you are changing it now, never that it is already done.`,
+                ]
+              : []),
+          ].join(" ");
+          const undo = onSurface && applied.length ? ` ${undoOnSurface()}` : "";
+          if (rows.length === 0)
+            return {
+              content: applied.length && !later.length ? `${now}${undo || " Say it is done."}` : `${now}${undo}`,
+            };
+          // No card there: ownership and removal keep the People screen's own confirmation, and roles the person
+          // may not give are theirs to ask an admin or an owner for.
+          if (onSurface) {
+            const left = rows.map((r) =>
+              "remove" in r
+                ? `removing ${r.name}`
+                : "role" in r
+                  ? `${r.name} ${r.role === "owner" ? "as an owner" : "no longer an owner"}`
+                  : `${r.name}'s roles`,
+            );
+            return {
+              content: `${now ? `${now} ` : ""}Not changed: ${left.join("; ")}. Owners and removals are confirmed in the agentes.chat app's People screen, and roles they can't give are for them to ask an admin or an owner, who gives them there. Nobody was asked yet. Say so in one line.${undo}`,
+            };
+          }
           const at = await cardPlace(ctx);
           if (!at) return NOBODY_READS;
           const full = await cardsLeft(ctx);
@@ -1486,7 +1623,13 @@ function rightHandCards(deps: { pubsub?: PubSub }): ToolDefinition[] {
           },
           agent: { type: "string", minLength: 1, maxLength: 64, description: "With `agent`: its @handle." },
           channel: { type: "string", minLength: 1, maxLength: 81, description: "With `channel`: its name." },
-          why: { type: "string", minLength: 1, maxLength: 300, description: "One short line on the card." },
+          why: {
+            type: "string",
+            minLength: 1,
+            maxLength: 300,
+            description:
+              "The card's first line, above a button that names the screen: the step this person takes there, one sentence addressed to them in their language (\"Add a payment method so your plan renews\"), never the screen's name alone.",
+          },
         },
         required: ["page", "why"],
         additionalProperties: false,
@@ -1582,6 +1725,11 @@ function rightHandCards(deps: { pubsub?: PubSub }): ToolDefinition[] {
           off: { type: "boolean", description: "True stops it; false starts it again." },
           day: { type: "string", enum: [...WEEK_DAYS], description: "The weekly card's day." },
           hour: { type: "integer", minimum: 0, maximum: 23 },
+          as_before: {
+            type: "boolean",
+            description:
+              "True: the daily summary comes every day again and every kind of row comes back, those they tapped 'Less of this' on and those that faded while cards went unread. What 'Keep it daily' asks, in any language.",
+          },
           ...Object.fromEntries(
             ownSwitches.map((o) => [
               o.input,
@@ -1603,7 +1751,17 @@ function rightHandCards(deps: { pubsub?: PubSub }): ToolDefinition[] {
           if (typeof input.hour === "number" && !card)
             return { content: "Say which card the hour is for: card: day or card: week.", isError: true };
           const day = WEEK_DAYS.indexOf(str(input.day) as (typeof WEEK_DAYS)[number]);
+          const before =
+            input.as_before === true ? (await readLodiPrefs(ctx.db, ctx.orgId, forUserId)).prefs.weights : null;
           const patch: LodiPrefsPatch = {
+            ...(before
+              ? {
+                  pace: "daily" as const,
+                  ignored: 0,
+                  keepDaily: true,
+                  weights: Object.fromEntries(Object.keys(before).map((k) => [k, 0])),
+                }
+              : {}),
             ...(typeof input.off === "boolean" && card !== "day" ? { weekOff: input.off } : {}),
             ...(typeof input.off === "boolean" && card !== "week" ? { dayOff: input.off } : {}),
             ...(day >= 0 ? { day } : {}),
@@ -1618,7 +1776,7 @@ function rightHandCards(deps: { pubsub?: PubSub }): ToolDefinition[] {
               "Saved, for them only.",
               next.dayOff
                 ? "Daily summary: off."
-                : `Daily summary: every day at ${next.dayHour}:00 (${next.dayTimezone}), on days with something to say.`,
+                : `Daily summary: at ${next.dayHour}:00 (${next.dayTimezone}), on days with something waiting on them, a failed run or a stalled step.${before ? " Back to every day, every kind of row." : ""}`,
               !admin
                 ? ""
                 : next.weekOff
@@ -1655,7 +1813,7 @@ const setTeamWeekDoes = (personal: boolean, own: readonly { does: string }[]) =>
     personal ? "look at how their agents did (`card: week`" : "'Semana da equipe' (`card: week`, admins only"
   }, Fridays at 17h in the workspace's time zone).${
     own.length ? ` Also turns ${own.map((o) => o.does).join(" and ")} off or on.` : ""
-  } Use it when they ask you to stop one, send it again, or on another day or hour ('me manda isso todo dia às 8h'). It changes only what they get.`;
+  } The daily one slows down by itself when cards go unread, and a kind of row they tapped 'Less of this' on stops: \`as_before\` brings both back. Use it when they ask you to stop one, send it again, or on another day or hour ('me manda isso todo dia às 8h'). It changes only what they get.`;
 
 /** The right hand's own switches a person may ask it to flip, as `set_team_week` takes them. */
 const OWN_SWITCHES = [
@@ -1699,6 +1857,7 @@ interface SettingsChangeInput {
   reports_to?: unknown;
   archive?: unknown;
   approvals?: unknown;
+  always_approve?: unknown;
 }
 
 const NANO_PER_USD = 1_000_000_000;
@@ -1762,7 +1921,7 @@ async function wantedLines(ctx: ToolContext, change: SettingsChangeInput): Promi
     lines.push({
       field: "ai_account",
       to: { brain: account.kind, accountId: account.id },
-      label: { to: account.label },
+      label: { to: accountDisplayName({ ...account, ownerId: account.createdBy }) },
     });
   }
   const replies = (Array.isArray(change.replies) ? change.replies : []) as {
@@ -1970,6 +2129,13 @@ const CHANGE_PROPERTIES = {
     description:
       'When it asks a person before acting ("pode aprovar tudo daqui pra frente": never): always (any change), risky (deleting, sending, paying), never, or workspace (follow the workspace\'s). Its own confirm card.',
   },
+  always_approve: {
+    type: "string",
+    minLength: 1,
+    maxLength: 200,
+    description:
+      'One tool that should stop asking ("não precisa pedir aprovação pra mandar"), by its name: the "Aprovar sempre" of its approval card, kept for good once a person applies it. Its own confirm card.',
+  },
 };
 
 const REASON = {
@@ -2011,12 +2177,19 @@ async function approvalsCards(
   changes: SettingsChangeInput[],
   why: string,
 ): Promise<string | ToolOutput> {
-  const action = workspaceAction("set_agent_approvals_level");
-  if (!action) return "";
   const said: string[] = [];
-  for (const c of changes) {
-    if (typeof c.approvals !== "string") continue;
-    const resolved = await action.resolve(ctx, person, { agent: str(c.agent), level: c.approvals });
+  const asks = changes.flatMap((c) => [
+    ...(typeof c.approvals === "string"
+      ? [{ id: "set_agent_approvals_level", input: { agent: str(c.agent), level: c.approvals } }]
+      : []),
+    ...(typeof c.always_approve === "string"
+      ? [{ id: "approve_always", input: { agent: str(c.agent), tool: c.always_approve } }]
+      : []),
+  ]);
+  for (const ask of asks) {
+    const action = workspaceAction(ask.id);
+    if (!action) continue;
+    const resolved = await action.resolve(ctx, person, ask.input);
     if (typeof resolved === "string") return { content: resolved, isError: true };
     const out = await offerWorkspaceAction({ ...deps, cardsLeft, hopOf }, ctx, person, action, resolved, why);
     if (out.isError) return out;
@@ -2026,22 +2199,19 @@ async function approvalsCards(
 }
 
 /**
- * `propose_settings_change` (ADR 0137, amending 0092 §5): a teammate's settings as one card in this conversation,
- * one row per agent and whoever decides it, applied by who clicks Aplicar. Rows the person who asked may decide, in
- * their own words (`ownWords`), apply as the card is posted: it shows them done with Desfazer. Never an agent's own row
- * (ADR 0139: an agent raising its own budget is the person's), nor deleting, which has no Undo.
+ * `propose_settings_change` (ADR 0137, amending 0092 §5): agents' settings, one row per agent and whoever decides it.
+ * What the person who asked may change is made when they asked for it (`settleRequested`), the calling agent's own
+ * settings included; the rest goes to the review or to someone who can.
  *
- * `own`: `request_settings_change`, the same card for the calling agent's own settings and nobody else's, granted in
- * every run of every agent but the right hand (no scope, as `request_permission`; on demand, `RARE_TOOLS`). Its rows
- * always wait for a click, and the right hand never looks at them for the person (ADR 0139 §2 keeps an agent's own
- * settings the person's).
+ * `own`: `request_settings_change`, the same for the calling agent's own settings and nobody else's, granted in every
+ * run of every agent but the right hand (no scope, as `request_permission`; on demand, `RARE_TOOLS`).
  */
-function settingsTool(deps: { pubsub?: PubSub }, own = false): ToolDefinition {
+function settingsTool(deps: { pubsub?: PubSub; context?: ContextDeps }, own = false): ToolDefinition {
   return {
     name: own ? REQUEST_SETTINGS_TOOL : PROPOSE_SETTINGS_TOOL,
     description: own
-      ? "Ask a person to change a setting of your own, with one card in this conversation: turn on or off a skill installed here, join or leave a channel or how you answer there, your model and its effort, the AI account you think with, your monthly budget, your owner, who may talk to you, your name, your look, the department you are in, who you report to, or when you ask a person before acting (approvals, when the person tells you to stop asking or to always ask). Use it whenever a request needs a setting of yours you don't have, instead of telling the person how to change it by hand or saying you can't ask. Nothing changes until a person clicks, even when the person who asked could change it: the card waits for whoever may (they send one they can't decide from there), and the result says which. Apps and permissions: request_permission. A skill not installed yet: offer_install_skill."
-      : "Change teammates' settings with one card in this conversation: the model and its effort, the AI account it thinks with, its monthly budget, its owner, who may talk to it, the channels it joins or leaves (`leave` removes an agent from a channel, and it stays in the workspace) and whether it answers there without a mention, the skills it has on, its name, its look, its department, who it reports to, archiving it, or when it asks a person before acting (approvals: its own confirm card). A change the person who asked may make, with nothing read from outside this turn, applies at once with Undo. Any other waits on the card for who may make it, and one they can't make they send from there. The result says which: never say it is done before it does. Instructions, a role or apps go through propose_instruction_change.",
+      ? "Change a setting of your own when a person asks for it, or when their request needs it: turn on or off a skill installed here, join or leave a channel or how you answer there, your model and its effort, the AI account you think with, your monthly budget, your owner, who may talk to you, your name, your look, the department you are in, who you report to, or when you ask a person before acting (always_approve, when the person tells you to stop asking before one action: the \"Aprovar sempre\" of that tool's approval card; approvals, when they mean every action, or to always ask). Memory never changes approvals: the card this posts is how a person stops one. Use it whenever a request needs a setting of yours you don't have, instead of telling the person how to change it by hand or saying you can't. What they asked for and may change is made at once, with Undo. What they didn't ask for is one question they answer with a button. The result says which: say that and no more. Apps and permissions: request_permission. A skill not installed yet: offer_install_skill."
+      : "Change agents' settings, a teammate's or your own: the model and its effort, the AI account it thinks with, its monthly budget, its owner, who may talk to it, the channels it joins or leaves (`leave` removes an agent from a channel, and it stays in the workspace) and whether it answers there without a mention, the skills it has on, its name, its look, its department, who it reports to, archiving it, or when it asks a person before acting (approvals: its own confirm card). What the person who asked may change is made as soon as you call this, with Undo: change only what they asked for. The result says what happened: say that and no more. Instructions, a role or apps go through propose_instruction_change.",
     scope: own ? "" : SETUP_SCOPE,
     inputSchema: own
       ? {
@@ -2094,7 +2264,9 @@ function settingsTool(deps: { pubsub?: PubSub }, own = false): ToolDefinition {
           changes.map((c) => c.agent),
         );
         if (named.missing.length > 0) return noAgents(ctx, named.missing);
-        const others = changes.filter((c) => Object.keys(c).some((k) => !["agent", "approvals", "reason"].includes(k)));
+        const others = changes.filter((c) =>
+          Object.keys(c).some((k) => !["agent", "approvals", "always_approve", "reason"].includes(k)),
+        );
         const targets: { agentId: string; lines: WantedLine[] }[] = [];
         for (const change of others) {
           const lines = await wantedLines(ctx, change);
@@ -2106,12 +2278,6 @@ function settingsTool(deps: { pubsub?: PubSub }, own = false): ToolDefinition {
         const leveled = await approvalsCards(deps, ctx, forUserId, changes, str(input.reason).trim());
         if (typeof leveled !== "string") return leveled;
         if (others.length === 0) return { content: `${leveled} Nothing has changed yet.` };
-        const at = await cardPlace(ctx);
-        if (!at) return NOBODY_READS;
-        const full = await cardsLeft(ctx);
-        if (full) return full;
-        // An agent's own row never applies at once (below): its own settings need no look at the person's words.
-        const atOnce = !own && (await ownWords(ctx)) === forUserId;
         const { proposals, skipped } = await proposeSettings(
           { db: ctx.db },
           {
@@ -2122,70 +2288,12 @@ function settingsTool(deps: { pubsub?: PubSub }, own = false): ToolDefinition {
             requesterId: forUserId,
           },
         );
-        if (proposals.length === 0) return { content: `Nothing to propose. ${skipped.join(" ")}`, isError: true };
-        const card: SettingsProposalCard = {
-          kind: "settings_proposal",
-          forUserId,
-          proposalIds: proposals.map((p) => p.id),
-        };
-        const who = [...new Set(proposals.map((p) => named.rows.find((r) => r.id === p.agentId)?.name ?? ""))].join(
-          ", ",
-        );
-        const message = await insertMessage(ctx.db, {
-          orgId: ctx.orgId,
-          ...at,
-          author: { type: "agent", agentId: ctx.agentId, runId: ctx.runId, hop: await hopOf(ctx) },
-          body: own
-            ? `Asks for a change to its own settings: ${str(input.reason).trim()}`
-            : `Proposed a change to ${who}: ${str(input.reason).trim()}`,
-          meta: {
-            ...(own ? bodyCode(SETTINGS_REQUEST_CARD) : bodyCode(SETTINGS_PROPOSAL_CARD, { names: who })),
-            actionCard: card,
-          },
-        });
-        // Before the card is announced, so it reads as done from its first frame; its receipts need the message.
-        const open: typeof proposals = [];
-        for (const p of proposals) {
-          const now = atOnce && p.canDecide && !deletes(p) && p.agentId !== ctx.agentId;
-          const done =
-            now &&
-            (await decideProposal(ctx.db, forUserId, ctx.orgId, p.id, "accept", { pubsub: deps.pubsub }).then(
-              () => true,
-              () => false,
-            ));
-          if (!done) open.push(p);
-        }
-        if (deps.pubsub) await publishMessageCreated(deps.pubsub, messageView(message));
-        if (open.length < proposals.length)
-          await publishMessageActions({ db: ctx.db, pubsub: deps.pubsub }, ctx.orgId, message.id);
-        // What didn't apply at once goes through the review (ADR 0219): nobody is asked to click it.
-        const words = own ? (await ownWords(ctx)) === forUserId : atOnce;
-        const origin = own
-          ? words
-            ? "agent"
-            : "outside"
-          : open.some((p) => !p.canDecide)
-            ? "asked_other"
-            : words
-              ? "asked"
-              : "outside";
-        await queueSettle(
-          ctx.db,
-          ctx.orgId,
-          open.map((p) => p.id),
-          origin,
-          own ? null : await askedWords(ctx.db, ctx, forUserId),
-        );
-        const applied = open.length < proposals.length;
-        const rest = applied ? "the rest goes" : "it goes";
-        const reviewed =
-          open.length === 0
-            ? ""
-            : `${rest} through a quick review that applies each row in a moment if it makes sense; its card shows the outcome.`;
-        return {
-          content: `${leveled ? `${leveled} ` : ""}Posted the card for ${own ? "your settings" : who}; ${applied ? "applied at once, with Undo on the card, so say it is done. " : ""}${reviewed}${skipped.length ? ` Left off the card: ${skipped.join(" ")}` : ""}`,
-          data: { actionCard: { messageId: message.id } },
-        };
+        if (proposals.length === 0) return { content: `Nothing to change. ${skipped.join(" ")}`, isError: true };
+        const words = await askedWords(ctx.db, ctx, forUserId);
+        const asked = { db: ctx.db, pubsub: deps.pubsub, context: deps.context };
+        const settled = await settleRequested(asked, ctx, forUserId, proposals, words);
+        const content = `${leveled ? `${leveled} ` : ""}${settled.content}${skipped.length ? ` Left out: ${skipped.join(" ")}` : ""}`;
+        return await showRows(deps, ctx, forUserId, { ...settled, content, text: str(input.reason).trim() });
       } catch (error) {
         return failed(error);
       }

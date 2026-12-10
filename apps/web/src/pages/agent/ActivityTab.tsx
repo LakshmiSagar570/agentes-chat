@@ -44,6 +44,7 @@ import { lookOf } from "@/lib/look";
 import { usageShown } from "@/lib/plan-usage";
 import { BrainDialog } from "./brain/BrainDialog";
 import { useAgentEdit } from "./context";
+import { PerformanceCard } from "./Performance";
 import { RunChip, runWhere } from "./pieces";
 
 /** How many runs show at first, and how many more each "Carregar mais". */
@@ -220,9 +221,7 @@ export function ActivityTab() {
   const fix = fixRun ? fixOf(fixRun) : null;
   return (
     <>
-      {brainAt && (
-        <BrainDialog at={brainAt} onClose={() => setBrainAt(null)} onReopen={(at) => setBrainAt(at ?? brainAt)} />
-      )}
+      {brainAt && <BrainDialog at={brainAt} onClose={() => setBrainAt(null)} />}
       <MonthStrip
         color={colorOf(agent)}
         month={month}
@@ -238,6 +237,7 @@ export function ActivityTab() {
               : { percent: used }
         }
       />
+      <PerformanceCard />
       <Card as="section" className="agp-card" aria-label={t("agentPage.activity.title")}>
         <Toolbar
           size="sm"

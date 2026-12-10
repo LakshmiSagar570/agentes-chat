@@ -12,10 +12,6 @@
  */
 export const STICK_TO_END_THRESHOLD = 0.15;
 
-/**
- * Keys added at the bottom since the previous rows: after the last row both lists share, and new.
- * An older page prepended above, the first load (no previous rows) and a replaced list give none.
- */
 /** How far before the screen opened a message may be dated and still be one arriving now (the clocks differ). */
 export const ARRIVING_SLACK_MS = 2000;
 
@@ -31,6 +27,18 @@ export function arrivesNow(createdAt: string | undefined, openedAt: number): boo
   return !Number.isFinite(at) || at >= openedAt - ARRIVING_SLACK_MS;
 }
 
+/**
+ * What is unread as a conversation opens, as far as where it opens goes: nothing in a thread (it opens at its end), at
+ * a message asked for (a pin, `?m=`) or when asked for its end (`?end=1`, a tapped push). Otherwise the "Novas" line or
+ * an unread thread's root may take it up from its end.
+ */
+export const unreadOnOpening = (o: { thread: boolean; focus: boolean; end: boolean; unread: number }): number =>
+  o.thread || o.focus || o.end ? 0 : o.unread;
+
+/**
+ * Keys added at the bottom since the previous rows: after the last row both lists share, and new.
+ * An older page prepended above, the first load (no previous rows) and a replaced list give none.
+ */
 export function appendedKeys(prev: readonly string[], next: readonly string[]): string[] {
   if (prev.length === 0) return [];
   const before = new Set(prev);
@@ -59,6 +67,29 @@ export interface ScrollRow {
   silent?: boolean;
   /** Someone else's message that @mentions the person reading: the round button's count turns red. */
   mentionsMe?: boolean;
+  /** A message row's time (its `createdAt`): one written before the screen opened was there when it opened. */
+  at?: string;
+}
+
+/**
+ * Among rows that came in at the bottom (`appendedKeys`), the message to read from its top (a reply taller than the
+ * room lands with its first line under the bar, ChatList's "Reading from the top"): the last one, unless I wrote it,
+ * it already landed once, or it was written before the screen opened (`arrivesNow`). Those were there when the
+ * conversation opened, only the server's fresh answer brought them (a page kept from an earlier visit), and the
+ * conversation opens at its end: taken to the top of the agent's reply that came while the person was away, it opened
+ * above its last message. Null: nothing waits now; undefined: no message came in, what waits stays.
+ */
+export function readFromTop(
+  appended: readonly ScrollRow[],
+  landed: ReadonlySet<string>,
+  openedAt: number,
+): string | null | undefined {
+  let next: string | null | undefined;
+  for (const r of appended) {
+    if (r.kind === "other") continue;
+    next = r.mine || landed.has(r.key) || !arrivesNow(r.at, openedAt) ? null : r.key;
+  }
+  return next;
 }
 
 /** The last message row: where the person has read up to when they are at the end. */

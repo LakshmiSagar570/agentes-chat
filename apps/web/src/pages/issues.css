@@ -3,8 +3,7 @@
  * list (grouped by stage, with the org's custom columns inside fixed stages, by
  * assignee or by priority; cards drag between and inside groups, issue-drag.ts),
  * and the details (the shared details dialog, or the task's own page). Pixel
- * pieces: CriteriaPixels and WorkSweep from @agenteschat/ui (their holders are
- * `position: relative`).
+ * pieces: CriteriaPixels from @agenteschat/ui (its holder is `position: relative`).
  */
 .issues {
   max-width: none;
@@ -25,61 +24,6 @@
 .issues-now {
   display: flex;
   flex-direction: column;
-}
-
-/* The stalled tasks as one line: how many, whose, "See stalled" and "Continue all". Every piece stands on the first
-   line's 32px axis (the buttons' plate), so a line that wraps keeps the icon and the buttons with its first words. */
-.issues-stalled {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 4px 12px;
-  min-height: 48px;
-  padding: 8px 12px 8px 14px;
-  border-radius: 14px 14px 14px 4px;
-  box-shadow: inset 0 0 0 1.5px var(--line2);
-}
-.issues-stalled.is-sent {
-  box-shadow: inset 0 0 0 1.5px var(--line);
-}
-.issues-stalled__icon {
-  flex: none;
-  margin-block: 8px;
-  color: var(--warn);
-}
-.issues-stalled.is-sent .issues-stalled__icon {
-  color: var(--agent);
-}
-.issues-stalled__text {
-  flex: 1 1 240px;
-  min-width: 0;
-  min-height: 32px;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 10px;
-  font-size: 14px;
-  line-height: 20px;
-}
-.issues-stalled__text > b {
-  font-weight: 650;
-}
-.issues-stalled__who {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  color: var(--ink-muted);
-}
-.issues-stalled__who > .ac-avatar-stack {
-  flex: none;
-}
-.issues-stalled__acts {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 32px;
-  margin-left: auto;
 }
 
 /* The stalled tasks' dialog: grouped by agent, each task its title, then when it stopped and its last step. */
@@ -428,8 +372,8 @@ html:not([data-pointer]) .issue-card:focus-visible {
   box-shadow: var(--chosen-shadow);
   transform: var(--chosen-lift);
 }
-/* Over the sky an agent waiting on a person paints at the top: every part sits above it, the sweep along the bottom. */
-.issue-card > :not(.ac-approval__sky, .ac-work-sweep) {
+/* Over the sky an agent waiting on a person paints at the top: every part sits above it. */
+.issue-card > :not(.ac-approval__sky) {
   position: relative;
 }
 .issue-card > .ac-approval__sky {
@@ -496,7 +440,7 @@ html:not([data-pointer]) .issue-card:focus-visible {
 /*
  * Several people and agents: their faces alone, overlapping, then "+N". One box in the line of words, on the capitals
  * as a single face is (layout containment gives it no baseline of its own, so its bottom edge is what the offset
- * moves), with the state after it on the same line. Nothing here clips: the rings and a working face's motion show
+ * moves), with the state after it on the same line. Nothing here clips: the ring and a working face's motion show
  * whole.
  */
 .issue-faces {
@@ -803,8 +747,9 @@ html:not([data-pointer]) .issue-list__row:focus-visible {
     padding-inline-end: 8px;
     white-space: nowrap;
   }
-  /* One line, ending in "…". No width of its own (`width: 0`), so a long title never widens its column; it fills the
-     column through its least width. */
+  /* One line, ending in "…": the table is columns a person sizes, and its title column wrapped a long link a few
+     letters a line; the list and board views say it whole. No width of its own (`width: 0`), so a long title never
+     widens its column; it fills the column through its least width. */
   .issue-table .issue-list__title {
     grid-area: auto;
     grid-column: title;
@@ -949,10 +894,9 @@ html:not([data-pointer]) .issue-table__sort:focus-visible {
   border-radius: var(--radius-sm);
 }
 /*
- * The handle at a column name's end, across the hairline between two columns: dragged, it sizes the column. Nothing
- * shows until the pointer is on it; then a short ink bar, whole while it moves or holds the keyboard. Ink, never the
- * agents' color. It takes the touch for itself (`touch-action`), so a finger on it sizes the column instead of
- * scrolling the table.
+ * The handle at a column name's end (`ColumnGrip`, the kit's `ResizeHandle`, which draws its ink bar and takes the
+ * touch for itself), across the hairline between two columns: dragged, it sizes the column. Here only where it stands
+ * and its bar's length: the name's row is 36 tall, so the bar runs 7 from its ends.
  */
 .issue-table__grip {
   position: absolute;
@@ -960,42 +904,15 @@ html:not([data-pointer]) .issue-table__sort:focus-visible {
   inset-block: 0;
   inset-inline-end: -5px;
   width: 9px;
-  cursor: col-resize;
-  touch-action: none;
 }
 .issue-table__grip::after {
-  content: "";
-  position: absolute;
   inset-block: 7px;
-  inset-inline-start: 3px;
-  width: 3px;
-  border-radius: var(--radius-full);
-  background: transparent;
-  transition: background-color 0.12s;
 }
-.issue-table__grip:hover::after {
-  background: color-mix(in srgb, var(--ink) 35%, transparent);
-}
-.issue-table__grip:active::after {
-  background: var(--ink);
-}
-html:not([data-pointer]) .issue-table__grip:focus-visible {
-  outline: none;
-  border-radius: var(--radius-sm);
-  box-shadow: var(--focus-ring);
-}
-html:not([data-pointer]) .issue-table__grip:focus-visible::after {
-  background: var(--ink);
-}
-/* Under a finger there is no hover to find it by: the bar always shows, faint, in a wider place to press. */
+/* Under a finger there is no hover to find it by: a wider place to press (the kit's bar shows, faint). */
 @media (hover: none) {
   .issue-table__grip {
     inset-inline-end: -10px;
     width: 20px;
-  }
-  .issue-table__grip::after {
-    inset-inline-start: 8px;
-    background: color-mix(in srgb, var(--ink) 18%, transparent);
   }
 }
 /* A folded group: its name and count, no rows; still where a card can be dropped (its `[data-col]`). */
@@ -1020,8 +937,25 @@ html:not([data-pointer]) .issue-table__grip:focus-visible::after {
   -webkit-user-drag: none;
   -webkit-touch-callout: none;
 }
+/* While a card moves: the grabbing hand and no text selected, anywhere. Set on the body and inherited, with only what
+   sets a cursor or a selection of its own named again: a rule on every element (`body.issues-dragging *`) restyles
+   the whole page when the class comes and when it goes, a stall at the lift and at the drop on a long board. */
 body.issues-dragging,
-body.issues-dragging * {
+body.issues-dragging
+  :is(
+    a,
+    button,
+    input,
+    textarea,
+    select,
+    label,
+    summary,
+    [role],
+    [tabindex],
+    [contenteditable],
+    .issue-card,
+    .issue-list__row
+  ) {
   cursor: grabbing;
   -webkit-user-select: none;
   user-select: none;
@@ -1490,7 +1424,7 @@ html:not([data-pointer]) .issues-dest:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 12px 12px 16px;
+  padding: 12px;
   border-radius: 16px;
   background: var(--sunken);
   overflow: hidden;
@@ -1498,7 +1432,6 @@ html:not([data-pointer]) .issues-dest:focus-visible {
 .issue-work.is-stalled {
   background: transparent;
   box-shadow: inset 0 0 0 1.5px var(--line2);
-  padding-bottom: 12px;
 }
 /* The face and Stop on the title's first line (`.ac-iconline`), when the title wraps too. */
 .issue-work__head {
@@ -1857,10 +1790,13 @@ html:not([data-pointer]) .issue-ask__other:focus-visible {
   background: var(--sunken);
   box-shadow: var(--e1), var(--top);
 }
+/* A fixed 4:3 box: a picture never pushes the dialog's foot down as it decodes. */
 .issue-new__image img {
   display: block;
+  width: 160px;
   max-width: 100%;
-  max-height: 240px;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
 }
 .issue-new__image[data-status="uploading"] img {
   opacity: 0.5;
@@ -2050,9 +1986,7 @@ html:not([data-pointer]) .issue-file__main:focus-visible {
 .issue-file__name {
   font-size: 13.5px;
   font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 .issue-file__meta {
   font-size: 12.5px;
@@ -2295,9 +2229,7 @@ html:not([data-pointer]) .task-talk__summary:focus-visible {
 .issue-subl__tx {
   flex: 1;
   min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 .issue-subl__who {
   display: inline-flex;

@@ -7,14 +7,18 @@ import {
   cancelAccountLogin,
   getMachineAccounts,
   getMembership,
+  keepSignedInAccount,
   listAccountOrder,
   listAiAccounts,
   moveAccountInOrder,
   planKeyFallbackOn,
   publishMachineAgentsChanged,
+  RELEASE_AGENTS_MAX,
   refreshAiAccounts,
+  releaseAccountAgents,
   removeMachineAccount,
   renameMachineAccount,
+  retryHeldAccount,
   sendAccountLoginCode,
   setAccountPermissions,
   setAccountServes,
@@ -429,14 +433,33 @@ export function machineAccountRoutes(deps: AppDeps) {
 
   app.openapi(
     createRoute({
+      method: "post",
+      path: "/organizations/{orgId}/machines/{machineId}/accounts/{accountId}/retry",
+      tags,
+      security,
+      summary: "Try a held account again (whoever manages it)",
+      description:
+        "Lifts the hold its provider's refusal put on it (`hold`), for every login of the account: the next turn tries it, and holds it again if the provider still refuses.",
+      request: { params: AccountParams },
+      responses: { 200: json(MachineAccount), ...errors },
+    }),
+    async (c) => {
+      const { orgId, machineId, accountId } = c.req.valid("param");
+      const account = await retryHeldAccount({ db, pubsub }, c.get("user").id, orgId, machineId, accountId);
+      return c.json(account, 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
       method: "delete",
       path: "/organizations/{orgId}/machines/{machineId}/accounts/{accountId}",
       tags,
       security,
       summary:
-        "Remove an account: the computer signs it out and deletes its folder; agents that used it go back to the computer's own sign-in",
+        "Remove an account: the computer signs it out and deletes its folder; agents that used it move to another account",
       description:
-        "Its owner, the person who connected the computer, or an admin where the computer or the account has no person. With the computer off, it is removed there when it comes back.",
+        "Its owner, the person who connected the computer, or an admin where the computer or the account has no person. Its agents move to another account of the same kind its owner has on that computer, signed in and made for all agents, where one serves them; else back to the computer's own sign-in or the API. With the computer off, it is removed there when it comes back.",
       request: { params: AccountParams },
       responses: { 204: noContent[204], ...errors },
     }),
@@ -444,6 +467,32 @@ export function machineAccountRoutes(deps: AppDeps) {
       const { orgId, machineId, accountId } = c.req.valid("param");
       await removeMachineAccount(withHub(), c.get("user").id, orgId, machineId, accountId);
       return c.body(null, 204);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "post",
+      path: "/organizations/{orgId}/machines/{machineId}/accounts/{accountId}/use-signed-in",
+      tags,
+      security,
+      summary: "Keep the other account a sign-in again came back as, for this account's agents (its owner)",
+      description:
+        "After a sign-in again answered `signedInAs`: the account becomes that one, or, where its owner already has it there for all agents, its agents move to it and this one is removed. `email` is the one shown; the computer must still have it signed in (`account.signed_in_as_gone`). Audited as `account.replaced`.",
+      request: { params: AccountParams, body: body(z.object({ email: z.string().max(254) })) },
+      responses: { 200: json(MachineAccount), ...errors, ...offline },
+    }),
+    async (c) => {
+      const { orgId, machineId, accountId } = c.req.valid("param");
+      const account = await keepSignedInAccount(
+        withHub(),
+        c.get("user").id,
+        orgId,
+        machineId,
+        accountId,
+        c.req.valid("json").email,
+      );
+      return c.json(account, 200);
     },
   );
 
@@ -601,6 +650,59 @@ export function machineAccountRoutes(deps: AppDeps) {
       );
       if (result.agentIds.length) await publishMachineAgentsChanged(pubsub, orgId);
       return c.json(result, 200);
+    },
+  );
+
+  app.openapi(
+    createRoute({
+      method: "post",
+      path: "/organizations/{orgId}/ai-accounts/{accountId}/release",
+      tags,
+      security,
+      summary: "Take agents off an AI account (its Agentes page)",
+      description:
+        "Each agent goes where it would if the account were removed (`to`): another account of the same owner, kind and computer, first in the order of use, else its computer's own sign-in, else the API. Whoever manages the account takes any agent off it; anyone else only the agents they own or manage (else `skipped` with `not_allowed`). One not on the account: `skipped` with `not_on_account`. `preview`: what would happen, nothing changed. Audited per agent as `agent.brain` (`via: account`).",
+      request: {
+        params: PlanParams,
+        body: body(
+          z.object({
+            agentIds: z.array(z.uuid()).max(RELEASE_AGENTS_MAX),
+            preview: z.boolean().optional(),
+          }),
+        ),
+      },
+      responses: {
+        200: json(
+          z.object({
+            results: z.array(
+              z.object({
+                agentId: z.uuid(),
+                status: z.enum(["moved", "skipped"]),
+                reason: z.enum(["not_allowed", "not_on_account"]).optional(),
+                to: z
+                  .union([
+                    z.object({ kind: z.literal("account"), accountId: z.uuid(), name: z.string() }),
+                    z.object({ kind: z.literal("own") }),
+                    z.object({ kind: z.literal("api") }),
+                  ])
+                  .optional(),
+              }),
+            ),
+          }),
+        ),
+        ...errors,
+      },
+    }),
+    async (c) => {
+      const { orgId, accountId } = c.req.valid("param");
+      const results = await releaseAccountAgents(
+        { db, pubsub },
+        c.get("user").id,
+        orgId,
+        accountId,
+        c.req.valid("json"),
+      );
+      return c.json({ results }, 200);
     },
   );
 

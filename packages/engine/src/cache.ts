@@ -121,6 +121,9 @@ export class TtlCache<V> {
 
 const TTL_MS = 30_000;
 
+/** How long an org's standing is kept per process (`caches.standing`): a change bites everywhere within it. */
+export const STANDING_CACHE_MS = 5_000;
+
 /** The engine's caches, keyed `orgId:id`. Invalidated by the functions that write them. */
 export const caches = {
   agents: new TtlCache<unknown>(TTL_MS),
@@ -149,7 +152,7 @@ export const caches = {
    */
   sessions: new TtlCache<unknown>(5_000, 50_000),
   /** An org's standing (`standing.ts`), read before every model and computer call: a hold bites within 5 s everywhere. */
-  standing: new TtlCache<unknown>(5_000),
+  standing: new TtlCache<unknown>(STANDING_CACHE_MS),
   /** Whether an org spent its platform AI for the month (`limits.ts`), read before every Jev call and route. */
   platformSpend: new TtlCache<unknown>(60_000),
   /**
@@ -176,6 +179,8 @@ export const caches = {
   intents: new TtlCache<unknown>(3600_000, 5000),
   /** Automático's choice for a routine's prompt (`orgId:agentId:routineId:hash`): the same work every firing. */
   routineAutoModel: new TtlCache<unknown>(24 * 3600_000, 5000),
+  /** The tool groups the judge chose for a routine's prompt (`orgId:agentId:routineId:hash:groups`), as above. */
+  routineToolGroups: new TtlCache<unknown>(24 * 3600_000, 5000),
   /**
    * The whole workspace's part of what its members poll (`orgId:what`): its agents' statuses and work, its returns
    * still to come, the task manager's asks and computers. What each person may see of it is read apart, per request
@@ -189,6 +194,14 @@ const followOrgReads = (op: CacheOp, key: string) =>
   caches.orgReads.apply(op === "clear" ? "clear" : "deletePrefix", key.slice(0, key.indexOf(":") + 1));
 caches.agents.followers.push(followOrgReads);
 caches.channels.followers.push(followOrgReads);
+/**
+ * A thread's range from another channel is used only while everyone in the thread is in its source (ADR 0029,
+ * `rangeStillVisible`): any change of a conversation's members, made here or in another process, forgets the org's
+ * answers at once instead of after their TTL.
+ */
+caches.channelMembers.followers.push((op, key) =>
+  caches.rangeVisible.apply(op === "clear" ? "clear" : "deletePrefix", key.slice(0, key.indexOf(":") + 1)),
+);
 
 /**
  * Forgets an org's reads (`caches.orgReads`) here at once, and in every process through `pubsub` ahead of what is

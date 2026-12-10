@@ -11,12 +11,14 @@ import { publishMachineAgentsChanged } from "./machines";
 import { concludeMission, type MissionDeps, OPEN_MISSION_STATUSES } from "./missions";
 import { resolveNotifications } from "./notifications";
 import { recordOperatorEvent } from "./operator-events";
+import { removeAgentPlugins } from "./plugins/installs";
 import { refuseRightHand } from "./right-hand";
 import { deleteAgentRoutines, type RoutineDeps } from "./routines";
 import { removeAgentSecrets } from "./secrets";
 
 const {
   agentBudgetPeriods,
+  agentNotebookVersions,
   agentRepositories,
   agentScopes,
   agentSkills,
@@ -86,6 +88,13 @@ export async function eraseAgent(deps: AgentDeletionDeps, actorId: string, orgId
   );
   // Before the tombstone: the runner finds a secret's file by the agent's handle.
   await removeAgentSecrets({ db, machines: deps.hub ? { hub: deps.hub } : null }, actorId, orgId, agentId);
+  // Its plugins leave its computer and their keys the Vault (ADR 0280 §9), also run as the agent by its handle.
+  await removeAgentPlugins(
+    { db, pubsub: deps.pubsub, machines: deps.hub ?? undefined, publicUrl: deps.publicUrl ?? "" },
+    actorId,
+    orgId,
+    agentId,
+  );
 
   const now = new Date();
   const { released, dms } = await db.transaction(async (tx) => {
@@ -144,6 +153,7 @@ export async function eraseAgent(deps: AgentDeletionDeps, actorId: string, orgId
       );
     for (const table of [
       contextItems,
+      agentNotebookVersions,
       outcomes,
       agentSkills,
       agentScopes,

@@ -30,6 +30,7 @@ import {
   applyNotificationEvent,
   applyReactions,
   applyReceiptEvent,
+  applyTalkAskEvent,
   applyTypingEvent,
   applyUnreadEvent,
   applyWorkspaceEvent,
@@ -104,6 +105,7 @@ import { newerBlockState } from "@agenteschat/client/lib/blocks";
 import { deviceWaitEventOf } from "@agenteschat/client/lib/devices";
 import { knownErrorText } from "@agenteschat/client/lib/errors";
 import { formatPercent } from "@agenteschat/client/lib/format";
+import { type CopySlot, nextCopy } from "@agenteschat/client/lib/next-copy";
 import { isReturnLine } from "@agenteschat/client/lib/notices";
 import { nextMonthIso, usageWhen } from "@agenteschat/client/lib/plan-usage";
 import { useSeat } from "@agenteschat/client/lib/seat-context";
@@ -419,7 +421,8 @@ interface RealtimeValue {
 
 const RealtimeContext = createContext<RealtimeValue | null>(null);
 
-const browserSocket: SocketFactory = (url) => new WebSocket(url) as unknown as ReturnType<SocketFactory>;
+const browserSocket: SocketFactory = (url, protocols) =>
+  new WebSocket(url, protocols) as unknown as ReturnType<SocketFactory>;
 
 /** Which WebSocket to open (tests provide a fake; the app uses the browser's). */
 export const SocketFactoryContext = createContext<SocketFactory>(browserSocket);
@@ -504,6 +507,8 @@ export function RealtimeProvider({
         void qc.invalidateQueries({ queryKey: keys.overview(orgId) });
       }
       if (isAgentUnavailable(event)) streams.unavailable(event);
+      // "Pedir para falar": an ask of mine, or one I may decide, changed in that conversation.
+      applyTalkAskEvent(qc, orgId, event);
       // A change was applied, left out or put back, by someone else or by an agent's review (ADR 0137, ADR 0219): how
       // it ended on its card.
       if (event.type === "proposal.decided") {
@@ -562,6 +567,8 @@ export function RealtimeProvider({
       }
       // The Vault changed (ADR 0144, org broadcast): what this person may see of it refetches. Never a value.
       if (event.type === "vault.changed") void qc.invalidateQueries({ queryKey: keys.vault(orgId) });
+      // Plugins changed (ADR 0280): the list refetches; an open install polls on its own.
+      if (event.type === "plugins.changed") void qc.invalidateQueries({ queryKey: keys.pluginList(orgId) });
       // The board's columns changed (org broadcast): set them; a deleted column moved its tasks.
       if (event.type === "issue.columns" && "columns" in event && Array.isArray(event.columns)) {
         qc.setQueryData(keys.issueColumns(orgId), event.columns as IssueColumn[]);
@@ -1114,6 +1121,8 @@ export function useBrowserLive(agentId: string, enabled = true, maxFps?: number)
   const { connection } = useRealtime();
   const [state, setState] = useState<BrowserLiveState>(EMPTY_LIVE);
   const liveRef = useRef<ReturnType<typeof createBrowserLiveConnection> | null>(null);
+  // Where the page's selection goes after the person's copy keys (`nextCopy`).
+  const copies = useRef<CopySlot["current"]>(null);
   // The rate when the watch starts; a change later goes through `setMaxFps`.
   const fps = useRef(maxFps);
   fps.current = maxFps;
@@ -1142,6 +1151,7 @@ export function useBrowserLive(agentId: string, enabled = true, maxFps?: number)
           endedBy: reason === "stopped" || s.endedBy?.reason !== "stopped" ? { reason, ...by } : s.endedBy,
         })),
       onError: (code) => setState((s) => ({ ...s, error: code, errors: s.errors + 1 })),
+      onCopied: (text) => copies.current?.(text),
     });
     liveRef.current = live;
     const off = connection.onBrowserFrame((frame) => live.handleMessage(frame));
@@ -1166,7 +1176,9 @@ export function useBrowserLive(agentId: string, enabled = true, maxFps?: number)
   }, [maxFps]);
   const sendInput = useCallback((events: BrowserInputEvent[]) => liveRef.current?.sendInput(events) ?? false, []);
   const retry = useCallback(() => liveRef.current?.retry(), []);
-  return { ...state, sendInput, retry };
+  /** The page's selection the next copy or cut keys sent bring back. */
+  const nextCopied = useCallback(() => nextCopy(copies), []);
+  return { ...state, sendInput, retry, nextCopied };
 }
 
 /**
