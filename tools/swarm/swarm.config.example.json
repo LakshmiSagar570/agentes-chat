@@ -1,0 +1,112 @@
+{
+  "version": 1,
+  "swarm": {
+    "slug": "swarm",
+    "name": "Research swarm",
+    "mission": "Read a project's material, extract what it says, check every claim against its source, and give the person one brief they can trust.",
+    "timezone": "Asia/Kolkata",
+    "group": "Swarm",
+    "maxAgents": 60
+  },
+  "defaults": {
+    "model": "auto",
+    "approvalsLevel": "risky",
+    "mediaReplies": false
+  },
+  "budget": {
+    "perAgentUsd": 3,
+    "totalUsd": 200
+  },
+  "channels": [
+    { "key": "plan", "name": "swarm-plan", "topic": "Work orders, the board, and what is blocked" },
+    { "key": "sources", "name": "swarm-sources", "topic": "What the readers found, one thread per source" },
+    { "key": "work", "name": "swarm-work", "topic": "Extraction and its threads" },
+    { "key": "checks", "name": "swarm-checks", "topic": "Check verdicts, one thread per card" },
+    { "key": "brief", "name": "swarm-brief", "topic": "The document the person reads" }
+  ],
+  "roles": [
+    {
+      "key": "planner",
+      "title": "Planner",
+      "template": "planner.md",
+      "count": 1,
+      "budgetUsd": 10,
+      "model": "auto",
+      "channels": ["plan", "work", "brief"],
+      "autoReply": true,
+      "autonomy": { "costly": "ask", "maxUnrequested": 4, "maxPrsPerHour": 0, "callAgents": "all" },
+      "routines": [
+        {
+          "name": "Morning board",
+          "prompt": "Post today's board in #swarm-plan: every open order with its state, what came back since yesterday, and the next batch of at most ten orders. Do not start more than ten.",
+          "channel": "plan",
+          "rule": { "freq": "daily", "times": ["09:00"] },
+          "access": "read",
+          "report": "when_new",
+          "staggerMinutes": 0
+        }
+      ]
+    },
+    {
+      "key": "reader",
+      "title": "Reader",
+      "template": "reader.md",
+      "count": 21,
+      "budgetUsd": 3,
+      "model": "auto",
+      "channels": ["sources", "work"],
+      "autoReply": false,
+      "autonomy": { "costly": "ask", "never": ["pr", "install"], "maxUnrequested": 1, "maxPrsPerHour": 0, "callAgents": "none" },
+      "sources": [
+        "the project folder the planner names in the order",
+        "the Drive folder the person shares for this run",
+        "the repository the order links"
+      ],
+      "routines": [
+        {
+          "name": "Source sweep",
+          "prompt": "Sweep the slice you were given and post one return card in #swarm-sources. If nothing in your slice changed since your last card, say so in one line and stop.",
+          "channel": "sources",
+          "rule": { "freq": "daily", "times": ["09:20"] },
+          "access": "read",
+          "report": "when_new",
+          "staggerMinutes": 3
+        }
+      ]
+    },
+    {
+      "key": "extractor",
+      "title": "Extractor",
+      "template": "extractor.md",
+      "count": 18,
+      "budgetUsd": 3,
+      "model": "auto",
+      "channels": ["work"],
+      "autoReply": false,
+      "autonomy": { "costly": "ask", "never": ["pr", "install"], "maxUnrequested": 1, "maxPrsPerHour": 0, "callAgents": "none" }
+    },
+    {
+      "key": "checker",
+      "title": "Checker",
+      "template": "checker.md",
+      "count": 8,
+      "budgetUsd": 4,
+      "model": "auto",
+      "channels": ["checks", "work"],
+      "autoReply": false,
+      "autonomy": { "costly": "ask", "never": ["pr", "install"], "maxUnrequested": 2, "maxPrsPerHour": 0, "callAgents": "none" }
+    },
+    {
+      "key": "synth",
+      "title": "Synthesizer",
+      "template": "synthesizer.md",
+      "count": 2,
+      "budgetUsd": 8,
+      "model": "auto",
+      "channels": ["brief", "checks"],
+      "autoReply": false,
+      "autonomy": { "costly": "ask", "never": ["pr", "install"], "maxUnrequested": 2, "maxPrsPerHour": 0, "callAgents": "none" }
+    }
+  ],
+  "routinesPaused": true
+}
