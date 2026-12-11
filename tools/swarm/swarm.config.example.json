@@ -56,7 +56,13 @@
       "model": "auto",
       "channels": ["sources", "work"],
       "autoReply": false,
-      "autonomy": { "costly": "ask", "never": ["pr", "install"], "maxUnrequested": 1, "maxPrsPerHour": 0, "callAgents": "none" },
+      "autonomy": {
+        "costly": "ask",
+        "never": ["pr", "install"],
+        "maxUnrequested": 1,
+        "maxPrsPerHour": 0,
+        "callAgents": "none"
+      },
       "sources": [
         "the project folder the planner names in the order",
         "the Drive folder the person shares for this run",
@@ -83,7 +89,13 @@
       "model": "auto",
       "channels": ["work"],
       "autoReply": false,
-      "autonomy": { "costly": "ask", "never": ["pr", "install"], "maxUnrequested": 1, "maxPrsPerHour": 0, "callAgents": "none" }
+      "autonomy": {
+        "costly": "ask",
+        "never": ["pr", "install"],
+        "maxUnrequested": 1,
+        "maxPrsPerHour": 0,
+        "callAgents": "none"
+      }
     },
     {
       "key": "checker",
@@ -94,7 +106,13 @@
       "model": "auto",
       "channels": ["checks", "work"],
       "autoReply": false,
-      "autonomy": { "costly": "ask", "never": ["pr", "install"], "maxUnrequested": 2, "maxPrsPerHour": 0, "callAgents": "none" }
+      "autonomy": {
+        "costly": "ask",
+        "never": ["pr", "install"],
+        "maxUnrequested": 2,
+        "maxPrsPerHour": 0,
+        "callAgents": "none"
+      }
     },
     {
       "key": "synth",
@@ -105,7 +123,13 @@
       "model": "auto",
       "channels": ["brief", "checks"],
       "autoReply": false,
-      "autonomy": { "costly": "ask", "never": ["pr", "install"], "maxUnrequested": 2, "maxPrsPerHour": 0, "callAgents": "none" }
+      "autonomy": {
+        "costly": "ask",
+        "never": ["pr", "install"],
+        "maxUnrequested": 2,
+        "maxPrsPerHour": 0,
+        "callAgents": "none"
+      }
     }
   ],
   "routinesPaused": true
