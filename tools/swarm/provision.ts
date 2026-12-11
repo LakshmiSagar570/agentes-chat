@@ -20,8 +20,8 @@
  */
 import { parseArgs } from "node:util";
 import { createMemoryPubSub } from "@agenteschat/adapters";
-import { and, createDatabase, eq, isNull, schema } from "@agenteschat/db";
 import type { Database } from "@agenteschat/db";
+import { and, createDatabase, eq, isNull, schema } from "@agenteschat/db";
 import {
   addChannelMember,
   archiveChannel,
@@ -47,7 +47,8 @@ function printPlan(plan: SwarmPlan) {
   out(`Agents: ${plan.agents.length}, monthly caps together: $${plan.monthlyCapUsd.toFixed(2)}`);
   out("");
   out("Channels");
-  for (const channel of plan.channels) out(`  #${channel.name} (${channel.visibility}) — ${channel.topic || "no topic"}`);
+  for (const channel of plan.channels)
+    out(`  #${channel.name} (${channel.visibility}) — ${channel.topic || "no topic"}`);
   out("");
   out("Agents");
   for (const role of plan.config.roles) {
@@ -65,7 +66,8 @@ function printPlan(plan: SwarmPlan) {
       out(`    routine "${routine.name}": ${routine.rule.freq} at ${[...new Set(times.filter(Boolean))].join(" / ")}`);
     }
   }
-  if (plan.config.routinesPaused) out("\nRoutines are created paused: nothing fires on its own until a person resumes it.");
+  if (plan.config.routinesPaused)
+    out("\nRoutines are created paused: nothing fires on its own until a person resumes it.");
   out("");
 }
 
@@ -73,7 +75,8 @@ async function resolveOrg(db: Database, wanted: string | undefined) {
   const rows = await db.select({ id: organizations.id, name: organizations.name }).from(organizations);
   if (wanted) {
     const hit = rows.find((row) => row.id === wanted || row.name.toLowerCase() === wanted.toLowerCase());
-    if (!hit) throw new Error(`no workspace is called ${wanted}. This server has: ${rows.map((r) => r.name).join(", ")}`);
+    if (!hit)
+      throw new Error(`no workspace is called ${wanted}. This server has: ${rows.map((r) => r.name).join(", ")}`);
     return hit;
   }
   if (rows.length === 1 && rows[0]) return rows[0];
@@ -217,21 +220,16 @@ async function apply(plan: SwarmPlan, db: Database, orgId: string, actorId: stri
         .where(and(eq(routines.agentId, agentId), eq(routines.name, routine.name), isNull(routines.deletedAt)));
       if (existing) continue;
       try {
-        await createRoutine(
-          { db, pubsub },
-          actorId,
-          orgId,
-          {
-            agentId,
-            name: routine.name,
-            prompt: routine.prompt,
-            target: { type: "channel", channelId },
-            trigger: { type: "schedule", rule: routine.rule },
-            access: routine.access,
-            report: routine.report,
-            ...(plan.config.routinesPaused ? { paused: true } : {}),
-          },
-        );
+        await createRoutine({ db, pubsub }, actorId, orgId, {
+          agentId,
+          name: routine.name,
+          prompt: routine.prompt,
+          target: { type: "channel", channelId },
+          trigger: { type: "schedule", rule: routine.rule },
+          access: routine.access,
+          report: routine.report,
+          ...(plan.config.routinesPaused ? { paused: true } : {}),
+        });
         routinesMade += 1;
       } catch (error) {
         failures.push(`@${agent.handle} routine "${routine.name}": ${(error as Error).message}`);
@@ -345,7 +343,8 @@ async function main() {
   if (!json) printPlan(plan);
 
   if (!values.apply && !values.teardown) {
-    if (json) out(JSON.stringify({ action: "plan", agents: plan.agents.length, monthlyCapUsd: plan.monthlyCapUsd }, null, 2));
+    if (json)
+      out(JSON.stringify({ action: "plan", agents: plan.agents.length, monthlyCapUsd: plan.monthlyCapUsd }, null, 2));
     else out("Nothing was written. Run it again with --apply to create the swarm, or --teardown to remove it.");
     return true;
   }
