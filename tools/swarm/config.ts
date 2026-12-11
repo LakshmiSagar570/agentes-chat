@@ -136,8 +136,7 @@ const text = (value: unknown, what: string): string => {
 };
 
 const oneOf = <T extends string>(value: unknown, allowed: readonly T[], what: string): T => {
-  if (typeof value !== "string" || !allowed.includes(value as T))
-    fail(`${what} must be one of: ${allowed.join(", ")}`);
+  if (typeof value !== "string" || !allowed.includes(value as T)) fail(`${what} must be one of: ${allowed.join(", ")}`);
   return value as T;
 };
 
@@ -174,9 +173,7 @@ export function addMinutes(time: string, minutes: number): string {
 
 /** `{{name}}` for each entry; a placeholder the plan has no value for is refused, never left in an instruction. */
 export function render(template: string, values: Record<string, string>, source: string): string {
-  const missing = [...template.matchAll(/\{\{(\w+)\}\}/g)]
-    .map((m) => m[1] ?? "")
-    .filter((name) => !(name in values));
+  const missing = [...template.matchAll(/\{\{(\w+)\}\}/g)].map((m) => m[1] ?? "").filter((name) => !(name in values));
   if (missing.length > 0) fail(`${source} uses a placeholder the plan has no value for: {{${missing.join("}}, {{")}}}`);
   return template.replace(/\{\{(\w+)\}\}/g, (_, name: string) => values[name] ?? "");
 }
@@ -272,7 +269,8 @@ export function parseConfig(raw: unknown, readTemplate: (file: string) => string
       never: Array.isArray(autonomy.never)
         ? autonomy.never.map((value) => oneOf(value, COSTS, `roles[${i}].autonomy.never[]`))
         : [],
-      maxUnrequested: autonomy.maxUnrequested === undefined ? 2 : integer(autonomy.maxUnrequested, "maxUnrequested", 1, 20),
+      maxUnrequested:
+        autonomy.maxUnrequested === undefined ? 2 : integer(autonomy.maxUnrequested, "maxUnrequested", 1, 20),
       maxPrsPerHour: autonomy.maxPrsPerHour === undefined ? 0 : integer(autonomy.maxPrsPerHour, "maxPrsPerHour", 0, 50),
       callAgents: autonomy.callAgents === undefined ? "none" : oneOf(autonomy.callAgents, CALLS, "callAgents"),
       project: slug,
@@ -318,7 +316,9 @@ export function parseConfig(raw: unknown, readTemplate: (file: string) => string
           handle,
           index: String(n),
           count: String(count),
-          channels: channelKeysOfRole.map((channelKey) => `#${channels.find((c) => c.key === channelKey)?.name}`).join(", "),
+          channels: channelKeysOfRole
+            .map((channelKey) => `#${channels.find((c) => c.key === channelKey)?.name}`)
+            .join(", "),
           sources: sources.length > 0 ? sources.map((s) => `- ${s}`).join("\n") : "- (none given: ask the planner)",
         },
         `roles/${template}`,
@@ -362,7 +362,14 @@ export function parseConfig(raw: unknown, readTemplate: (file: string) => string
   return {
     config: {
       version: 1,
-      swarm: { slug, name: swarmName, mission, timezone, ...(swarm.group ? { group: text(swarm.group, "swarm.group") } : {}), maxAgents },
+      swarm: {
+        slug,
+        name: swarmName,
+        mission,
+        timezone,
+        ...(swarm.group ? { group: text(swarm.group, "swarm.group") } : {}),
+        maxAgents,
+      },
       defaults: { model: defaultModel, approvalsLevel: defaultApprovals, mediaReplies },
       budget: { perAgentUsd, ...(totalUsd !== undefined ? { totalUsd } : {}) },
       channels,
