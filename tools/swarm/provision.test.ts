@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { addMinutes, loadPlan, parseConfig, render, type RoleSpec, type RoutineSpec, type SwarmConfig } from "./config";
+import { addMinutes, loadPlan, parseConfig, type RoleSpec, type RoutineSpec, render, type SwarmConfig } from "./config";
 
 const templates: Record<string, string> = {
   "planner.md": "# {{roleTitle}}\n{{mission}}\n{{channels}}\n{{sources}}",
