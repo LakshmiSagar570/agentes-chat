@@ -296,3 +296,46 @@ Budget an hour on day one for signing the workspace into the accounts you actual
 - **It has not been run against a live instance.** The config parsing, the plan, the refusals and the stagger are
   tested (`bun test tools/swarm`); `--apply` and `--teardown` call the engine's functions with the same arguments the
   app's own routes pass, but their first real run is Stage 1 above.
+
+## 13. This fork's housekeeping
+
+The fork inherits everything upstream runs on GitHub, and four of those workflows are upstream's own maintenance,
+not this fork's business. They are gated to `agentes-chat/agentes-chat` with an `if:` on the job, so on this fork
+their runs finish green with the job skipped instead of failing every day:
+
+| Workflow | What failed on the fork | Why the fork does not run it |
+| --- | --- | --- |
+| CLI pins (daily) | `pull request create failed: GraphQL: GitHub Actions is not permitted to create or approve pull requests` | It pushes a branch and opens a pull request, which needs the repository to allow a workflow's token to create pull requests; the pins belong to upstream's build. |
+| Geometry baseline (weekly) | The prune run exits 1 by design, then its pull-request step fails on the same permission | Its output is a pull request against upstream's baseline. |
+| Desktop bench (weekly) | `failed to decode secret key: incorrect updater private key password` | The desktop bundle signs the updater with upstream's key (`TAURI_SIGNING_PRIVATE_KEY`), which a fork does not hold. |
+| CLA (on pull requests) | `GitHub restricts pull_request_target on public repositories by default` | The agreement is between AGENTESCHAT, LLC and outside contributors; on a fork the bot would ask the fork's owner to sign it for their own pull requests. The trigger is removed here, not the job. |
+
+CI itself is untouched and is the workflow that matters: it runs on every pull request and every push to `main`, and
+it is what a change to this fork should pass. Two consequences of the edits above:
+
+- A sync from upstream conflicts in those four files. Take upstream's version and re-apply the guards (each is an
+  `if:` line plus a comment), or take this fork's version and lose the guards until the next edit.
+- The CLI pins workflow pushed a branch before it failed. `cli-pins/YYYY-MM-DD` branches from those failed runs are
+  safe to delete: each run force-pushes its own day's branch, and nothing merges them on a fork.
+
+## 14. The Oracle box, concretely
+
+The Always Free Ampere shape (up to 4 OCPU, 24 GB, arm64) is more machine than the documented floor (2 vCPU, 4 GB,
+`SELF_HOSTING.md`), and the images the compose file pins are multi-arch: `pgvector/pgvector`, `tailscale/tailscale`,
+`caddy`, and the app, backup and speech images all publish `linux/arm64`, so they pull and run on Ampere.
+
+One exception, and it is the one worth knowing before it bites at 11 p.m.: the `embeddings` profile's image,
+`ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.4`, is **x86-64 only**. On Ampere that profile cannot start
+(`no matching manifest for linux/arm64`). Search across languages has a second route that works there: set
+`EMBEDDINGS_PROVIDER=openai` and `EMBEDDINGS_URL` to a hosted embeddings API (`SELF_HOSTING.md`, "Search across
+languages"), and leave `embeddings` out of `COMPOSE_PROFILES`. Without either, search is full-text and everything
+else runs.
+
+Two more Oracle specifics, since they cost an evening otherwise:
+
+- Use the `tailscale` profile rather than `https`. Nothing is exposed to the internet, which is the right shape for a
+  workspace holding his Google connection.
+- OCI's Ubuntu images block every port but SSH in `iptables` as well as in the VCN security list. If something must be
+  reachable, both have to allow it. For the tailscale profile neither is needed.
+- An Always Free instance can be reclaimed when it looks idle. A nightly backup (`backup` profile, `S3_*` in `.env`)
+  is the answer, not a hope.
