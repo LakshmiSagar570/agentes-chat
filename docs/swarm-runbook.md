@@ -7,10 +7,10 @@ command, what breaks first at that size, and what has to be true on your side be
 Written against this repository at `7f18b70`, reading the code rather than the marketing: every claim below names the
 file it comes from, so you can check it.
 
-**Status.** This branch adds the design and the provisioning pack under `tools/swarm/`. Nothing is merged, and nothing
-has been created in any workspace. The config parser and the plan are tested; the `--apply` and `--teardown` paths call
-the engine's own functions but have not been run against a live instance yet, so the first run of them is a rehearsal
-(§10), not the real thing.
+**Status.** The design and the provisioning pack live in the repository, at `apps/server/scripts/swarm/`, on `main`.
+Nothing has been created in any workspace. The config parser and the plan are tested, and the test runs in CI with the
+server's other tests; the `--apply` and `--teardown` paths call the engine's own functions but have not been run against
+a live instance yet, so the first run of them is a rehearsal (§10), not the real thing.
 
 ## 1. What an agent is, in this codebase
 
@@ -56,7 +56,7 @@ not settle. An extractor turns cards into one table. A checker opens every locat
 `verified`, `unverified` or `contradicted`; a card with a contradiction fails. A synthesizer writes the one document the
 person reads, from passed cards only, and lists what it left out.
 
-The four card formats are in `tools/swarm/roles/`, as instruction templates. They are the pack's real product: the
+The four card formats are in `apps/server/scripts/swarm/roles/`, as instruction templates. They are the pack's real product: the
 provisioner only puts them in front of agents.
 
 ## 3. How work reaches fifty agents
@@ -194,13 +194,13 @@ bill. Set the caps to the money you are willing to lose, not to the money you ho
 
 ## 9. Provisioning fifty agents, and taking them down
 
-One config file, one command, both in `tools/swarm/`:
+One config file, one command, both in `apps/server/scripts/swarm/`:
 
 ```sh
-cp tools/swarm/swarm.config.example.json tools/swarm/swarm.config.json     # edit: mission, counts, models, caps
-docker compose exec agentes bun run tools/swarm/provision.ts --config tools/swarm/swarm.config.json          # the plan
-docker compose exec agentes bun run tools/swarm/provision.ts --config tools/swarm/swarm.config.json --apply  # create
-docker compose exec agentes bun run tools/swarm/provision.ts --config tools/swarm/swarm.config.json --teardown
+cp apps/server/scripts/swarm/swarm.config.example.json apps/server/scripts/swarm/swarm.config.json     # edit: mission, counts, models, caps
+docker compose exec agentes bun run apps/server/scripts/swarm/provision.ts --config apps/server/scripts/swarm/swarm.config.json          # the plan
+docker compose exec agentes bun run apps/server/scripts/swarm/provision.ts --config apps/server/scripts/swarm/swarm.config.json --apply  # create
+docker compose exec agentes bun run apps/server/scripts/swarm/provision.ts --config apps/server/scripts/swarm/swarm.config.json --teardown
 ```
 
 - **Idempotent.** An agent whose handle exists is left alone, a channel whose name exists is reused, a routine with the
@@ -294,7 +294,7 @@ Budget an hour on day one for signing the workspace into the accounts you actual
 - **It does not give you fifty parallel computer users.** The shared computer serves one turn at a time (§7).
 - **It does not make fifty agents cheap.** §8 is the arithmetic; the caps are the only thing between you and the bill.
 - **It has not been run against a live instance.** The config parsing, the plan, the refusals and the stagger are
-  tested (`bun test tools/swarm`); `--apply` and `--teardown` call the engine's functions with the same arguments the
+  tested (`bun test apps/server/scripts/swarm`); `--apply` and `--teardown` call the engine's functions with the same arguments the
   app's own routes pass, but their first real run is Stage 1 above.
 
 ## 13. This fork's housekeeping
@@ -326,10 +326,24 @@ The Always Free Ampere shape (up to 4 OCPU, 24 GB, arm64) is more machine than t
 
 One exception, and it is the one worth knowing before it bites at 11 p.m.: the `embeddings` profile's image,
 `ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.4`, is **x86-64 only**. On Ampere that profile cannot start
-(`no matching manifest for linux/arm64`). Search across languages has a second route that works there: set
-`EMBEDDINGS_PROVIDER=openai` and `EMBEDDINGS_URL` to a hosted embeddings API (`SELF_HOSTING.md`, "Search across
-languages"), and leave `embeddings` out of `COMPOSE_PROFILES`. Without either, search is full-text and everything
-else runs.
+(`no matching manifest for linux/arm64`). Leave `embeddings` out of `COMPOSE_PROFILES` there and point the app at a
+hosted embeddings API instead, which is what these six lines in `.env` do:
+
+```sh
+COMPOSE_PROFILES=tailscale                     # no embeddings profile: this box cannot run it
+EMBEDDINGS_PROVIDER=openai                     # "openai" means any OpenAI-compatible server
+EMBEDDINGS_URL=https://api.deepinfra.com/v1/openai
+EMBEDDINGS_API_KEY=...                         # DeepInfra's key
+EMBEDDING_MODEL=Qwen/Qwen3-Embedding-0.6B      # the default for this provider
+EMBEDDINGS_QUERY_TIMEOUT_MS=3000
+```
+
+That is the same model the local profile would have served, on DeepInfra's hardware, at **$0.010 per million
+tokens** (their model page, 2026-12-16). What gets embedded by default is memory items only (`EMBEDDINGS_KINDS`
+unset), written by the agents as they work: a four-month project at this size is tens of thousands of items, a few
+tens of millions of tokens, so **under a dollar** for the whole run. Voyage AI and OpenAI are the other two
+providers the app speaks (`EMBEDDINGS_PROVIDER=voyage` with `VOYAGE_API_KEY`, or `openai` with OpenAI's own URL);
+either works the same way. Without any provider, search is full-text and everything else runs.
 
 Two more Oracle specifics, since they cost an evening otherwise:
 
