@@ -10,7 +10,7 @@ import { act, cleanup, fireEvent, waitFor, within } from "@testing-library/react
 import { brainDialog, brainNotes, brainScreen, done, openAccounts, pickAccount, toScreen } from "./ai-picker";
 import { ADA_ID, createFakeApi, fakeAgentBrain, fakeMachinesOf, ORG_ID, seedState } from "./fake-api";
 import { hintOf, shownText } from "./hint";
-import { renderApp, screen, settle } from "./render";
+import { afterSealing, renderApp, screen, settle } from "./render";
 
 /*
  * "Quem pensa" on the agent's page (ADR 0032 §5, addenda 2026-11-10 and 2026-11-24): a dialog of screens, each saving
@@ -244,8 +244,8 @@ describe("Quem pensa: the account on the computer and the effort (ADR 0041)", ()
       await act(async () => fireEvent.change(field, { target: { value: "" } }));
       clip = "c0de-from-claude#st4te";
       await click(within(block).getByRole("button", { name: "Colar" }));
-      await settle(6);
-      expect(fakeMachinesOf.get(api)?.lastLogin()?.box).not.toBeNull();
+      // The code is sealed off the JS thread before it goes, which on a loaded runner outlasts any number of settles.
+      await afterSealing(() => expect(fakeMachinesOf.get(api)?.lastLogin()?.box).not.toBeNull());
       expect(JSON.stringify(state.calls)).not.toContain("c0de-from-claude");
       // Nothing is saved before the account signs in.
       expect(brainCalls(state)).toEqual([]);
