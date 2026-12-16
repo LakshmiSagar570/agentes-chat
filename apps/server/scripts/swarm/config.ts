@@ -53,7 +53,7 @@ export interface AutonomySpec {
 export interface RoleSpec {
   key: string;
   title: string;
-  /** Instruction template, a file under `tools/swarm/roles/`. */
+  /** Instruction template, a file under `apps/server/scripts/swarm/roles/`. */
   template: string;
   count: number;
   /** A model id from the workspace's provider catalog, or `auto`. Defaults to `config.defaults.model`. */
@@ -123,7 +123,12 @@ export interface SwarmPlan {
   monthlyCapUsd: number;
 }
 
-const fail = (message: string): never => {
+/**
+ * Refusing a config is how this parser ends a bad one. The type is on the const, not on the arrow: TypeScript only
+ * treats a call as unreachable-ending when the variable itself is annotated, and without that every `?? fail(...)`
+ * and `if (!isObject(x)) fail(...)` below leaves the value `unknown`.
+ */
+const fail: (message: string) => never = (message) => {
   throw new Error(message);
 };
 

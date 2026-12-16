@@ -1,4 +1,4 @@
-# tools/swarm — stand a swarm of agents up from one file
+# apps/server/scripts/swarm — stand a swarm of agents up from one file
 
 This folder makes a swarm of agents in a workspace from a single JSON config, and takes it down again. It creates
 agents, channels, their memberships, their routines, their budgets and their approval settings through the engine's own
@@ -11,19 +11,19 @@ version: what to run, and what it touches.
 ## Run it
 
 ```sh
-cp tools/swarm/swarm.config.example.json tools/swarm/swarm.config.json   # then edit it
+cp apps/server/scripts/swarm/swarm.config.example.json apps/server/scripts/swarm/swarm.config.json   # then edit it
 ```
 
 1. **The plan, nothing written.** Reads the config, prints the agents, channels, routines, times and the monthly cap.
 
    ```sh
-   bun run tools/swarm/provision.ts --config tools/swarm/swarm.config.json
+   bun run apps/server/scripts/swarm/provision.ts --config apps/server/scripts/swarm/swarm.config.json
    ```
 
 2. **Create it.** Run inside the app's container, where `DATABASE_URL` is the app's database:
 
    ```sh
-   docker compose exec agentes bun run tools/swarm/provision.ts --config tools/swarm/swarm.config.json --apply
+   docker compose exec agentes bun run apps/server/scripts/swarm/provision.ts --config apps/server/scripts/swarm/swarm.config.json --apply
    ```
 
    Running it again is safe: an agent whose handle exists is left alone, a channel whose name exists is reused, and a
@@ -33,7 +33,7 @@ cp tools/swarm/swarm.config.example.json tools/swarm/swarm.config.json   # then 
 3. **Take it down.**
 
    ```sh
-   docker compose exec agentes bun run tools/swarm/provision.ts --config tools/swarm/swarm.config.json --teardown
+   docker compose exec agentes bun run apps/server/scripts/swarm/provision.ts --config apps/server/scripts/swarm/swarm.config.json --teardown
    ```
 
    Agents whose handle the config would make are deleted (their routines first), and the config's channels are
@@ -72,4 +72,4 @@ the config is the truth.
 | `routinesPaused` | Creates every routine paused: a rehearsal where nothing fires on its own. |
 
 `provision.test.ts` checks a config without a database: handles, stagger, budget arithmetic, and the refusals. Run it
-with `bun test tools/swarm`.
+with `bun test apps/server/scripts/swarm`.

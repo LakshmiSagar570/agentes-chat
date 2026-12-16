@@ -7,10 +7,10 @@ command, what breaks first at that size, and what has to be true on your side be
 Written against this repository at `7f18b70`, reading the code rather than the marketing: every claim below names the
 file it comes from, so you can check it.
 
-**Status.** This branch adds the design and the provisioning pack under `tools/swarm/`. Nothing is merged, and nothing
-has been created in any workspace. The config parser and the plan are tested; the `--apply` and `--teardown` paths call
-the engine's own functions but have not been run against a live instance yet, so the first run of them is a rehearsal
-(§10), not the real thing.
+**Status.** The design and the provisioning pack live in the repository, at `apps/server/scripts/swarm/`, on `main`.
+Nothing has been created in any workspace. The config parser and the plan are tested, and the test runs in CI with the
+server's other tests; the `--apply` and `--teardown` paths call the engine's own functions but have not been run against
+a live instance yet, so the first run of them is a rehearsal (§10), not the real thing.
 
 ## 1. What an agent is, in this codebase
 
@@ -56,7 +56,7 @@ not settle. An extractor turns cards into one table. A checker opens every locat
 `verified`, `unverified` or `contradicted`; a card with a contradiction fails. A synthesizer writes the one document the
 person reads, from passed cards only, and lists what it left out.
 
-The four card formats are in `tools/swarm/roles/`, as instruction templates. They are the pack's real product: the
+The four card formats are in `apps/server/scripts/swarm/roles/`, as instruction templates. They are the pack's real product: the
 provisioner only puts them in front of agents.
 
 ## 3. How work reaches fifty agents
@@ -194,13 +194,13 @@ bill. Set the caps to the money you are willing to lose, not to the money you ho
 
 ## 9. Provisioning fifty agents, and taking them down
 
-One config file, one command, both in `tools/swarm/`:
+One config file, one command, both in `apps/server/scripts/swarm/`:
 
 ```sh
-cp tools/swarm/swarm.config.example.json tools/swarm/swarm.config.json     # edit: mission, counts, models, caps
-docker compose exec agentes bun run tools/swarm/provision.ts --config tools/swarm/swarm.config.json          # the plan
-docker compose exec agentes bun run tools/swarm/provision.ts --config tools/swarm/swarm.config.json --apply  # create
-docker compose exec agentes bun run tools/swarm/provision.ts --config tools/swarm/swarm.config.json --teardown
+cp apps/server/scripts/swarm/swarm.config.example.json apps/server/scripts/swarm/swarm.config.json     # edit: mission, counts, models, caps
+docker compose exec agentes bun run apps/server/scripts/swarm/provision.ts --config apps/server/scripts/swarm/swarm.config.json          # the plan
+docker compose exec agentes bun run apps/server/scripts/swarm/provision.ts --config apps/server/scripts/swarm/swarm.config.json --apply  # create
+docker compose exec agentes bun run apps/server/scripts/swarm/provision.ts --config apps/server/scripts/swarm/swarm.config.json --teardown
 ```
 
 - **Idempotent.** An agent whose handle exists is left alone, a channel whose name exists is reused, a routine with the
@@ -294,5 +294,69 @@ Budget an hour on day one for signing the workspace into the accounts you actual
 - **It does not give you fifty parallel computer users.** The shared computer serves one turn at a time (§7).
 - **It does not make fifty agents cheap.** §8 is the arithmetic; the caps are the only thing between you and the bill.
 - **It has not been run against a live instance.** The config parsing, the plan, the refusals and the stagger are
-  tested (`bun test tools/swarm`); `--apply` and `--teardown` call the engine's functions with the same arguments the
+  tested (`bun test apps/server/scripts/swarm`); `--apply` and `--teardown` call the engine's functions with the same arguments the
   app's own routes pass, but their first real run is Stage 1 above.
+
+## 13. This fork's housekeeping
+
+The fork inherits everything upstream runs on GitHub, and four of those workflows are upstream's own maintenance,
+not this fork's business. They are gated to `agentes-chat/agentes-chat` with an `if:` on the job, so on this fork
+their runs finish green with the job skipped instead of failing every day:
+
+| Workflow | What failed on the fork | Why the fork does not run it |
+| --- | --- | --- |
+| CLI pins (daily) | `pull request create failed: GraphQL: GitHub Actions is not permitted to create or approve pull requests` | It pushes a branch and opens a pull request, which needs the repository to allow a workflow's token to create pull requests; the pins belong to upstream's build. |
+| Geometry baseline (weekly) | The prune run exits 1 by design, then its pull-request step fails on the same permission | Its output is a pull request against upstream's baseline. |
+| Desktop bench (weekly) | `failed to decode secret key: incorrect updater private key password` | The desktop bundle signs the updater with upstream's key (`TAURI_SIGNING_PRIVATE_KEY`), which a fork does not hold. |
+| CLA (on pull requests) | `GitHub restricts pull_request_target on public repositories by default` | The agreement is between AGENTESCHAT, LLC and outside contributors; on a fork the bot would ask the fork's owner to sign it for their own pull requests. The trigger is removed here, not the job. |
+
+CI itself is untouched and is the workflow that matters: it runs on every pull request and every push to `main`, and
+it is what a change to this fork should pass. Two consequences of the edits above:
+
+- A sync from upstream conflicts in those four files. Take upstream's version and re-apply the guards (each is an
+  `if:` line plus a comment), or take this fork's version and lose the guards until the next edit.
+- The CLI pins workflow pushed a branch before it failed. `cli-pins/YYYY-MM-DD` branches from those failed runs are
+  safe to delete: each run force-pushes its own day's branch, and nothing merges them on a fork.
+
+## 14. The Oracle box, concretely
+
+The Always Free Ampere shape (up to 4 OCPU, 24 GB, arm64) is more machine than the documented floor (2 vCPU, 4 GB,
+`SELF_HOSTING.md`), and the images the compose file pins are multi-arch: `pgvector/pgvector`, `tailscale/tailscale`,
+`caddy`, and the app, backup and speech images all publish `linux/arm64`, so they pull and run on Ampere.
+
+One exception, and it is the one worth knowing before it bites at 11 p.m.: the `embeddings` profile's image,
+`ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.4`, is **x86-64 only**. On Ampere that profile cannot start
+(`no matching manifest for linux/arm64`). Leave `embeddings` out of `COMPOSE_PROFILES` there and point the app at a
+hosted embeddings API instead, which is what these six lines in `.env` do:
+
+```sh
+COMPOSE_PROFILES=tailscale                     # no embeddings profile: this box cannot run it
+EMBEDDINGS_PROVIDER=openai                     # "openai" means any OpenAI-compatible server
+EMBEDDINGS_URL=https://api.deepinfra.com/v1/openai
+EMBEDDINGS_API_KEY=...                         # DeepInfra's key
+EMBEDDING_MODEL=Qwen/Qwen3-Embedding-0.6B      # the default for this provider
+EMBEDDINGS_QUERY_TIMEOUT_MS=3000
+```
+
+That is the same model the local profile would have served, on DeepInfra's hardware, at **$0.010 per million
+tokens** (their model page, 2026-12-16). What gets embedded by default is memory items only (`EMBEDDINGS_KINDS`
+unset), written by the agents as they work: a four-month project at this size is tens of thousands of items, a few
+tens of millions of tokens, so **under a dollar** for the whole run. Voyage AI and OpenAI are the other two
+providers the app speaks (`EMBEDDINGS_PROVIDER=voyage` with `VOYAGE_API_KEY`, or `openai` with OpenAI's own URL);
+either works the same way. Without any provider, search is full-text and everything else runs.
+
+Two more Oracle specifics, since they cost an evening otherwise:
+
+- Use the `tailscale` profile rather than `https`. Nothing is exposed to the internet, which is the right shape for a
+  workspace holding his Google connection.
+- OCI's Ubuntu images block every port but SSH in `iptables` as well as in the VCN security list. If something must be
+  reachable, both have to allow it. For the tailscale profile neither is needed.
+- An Always Free instance can be reclaimed when it looks idle. A nightly backup (`backup` profile, `S3_*` in `.env`)
+  is the answer, not a hope.
+
+CI's image jobs were the fifth thing red on the fork: `Image (amd64)` and `Image (arm64)` failed on every push to
+`main` with `denied: permission_denied: The requested installation does not exist`, because the workflow pushed to
+`ghcr.io/agentes-chat/*`, upstream's namespace, which a fork's token cannot write to. Those three names now follow
+`github.repository_owner`, so upstream publishes exactly where it always did and a fork publishes to its own
+namespace instead of failing. A pull request never runs them (they are gated on a push), so only a push to `main`
+shows them green.

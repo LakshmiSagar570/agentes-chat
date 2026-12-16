@@ -72,7 +72,9 @@ describe("a swarm config", () => {
 
   test("a worker asks before costly work and may call nobody", () => {
     const plan = parseConfig(
-      config({ roles: [role(), role({ key: "reader", title: "Reader", template: "reader.md", count: 2 })] }),
+      config({
+        roles: [role(), role({ key: "reader", title: "Reader", template: "reader.md", count: 2, autoReply: false })],
+      }),
       read,
     );
     const reader = plan.agents[1];

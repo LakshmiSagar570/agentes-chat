@@ -18,6 +18,11 @@ concurrency:
 
 jobs:
   pins:
+    # Upstream's own job, and it needs upstream's permissions: it pushes a branch and opens a pull request on this
+    # repository, which GitHub only lets a workflow's token do when the repository opts in (Settings → Actions →
+    # General → "Allow GitHub Actions to create and approve pull requests"). A fork has nothing to pin: the pins are
+    # the upstream build's, and its pull requests are upstream's to open. It skips there, and the run stays green.
+    if: github.repository == 'agentes-chat/agentes-chat'
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:

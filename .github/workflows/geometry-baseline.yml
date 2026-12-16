@@ -23,6 +23,9 @@ defaults:
 
 jobs:
   prune:
+    # Upstream's own: it drops entries from the baseline and opens the pull request that carries them, which needs
+    # upstream's token permissions and upstream's reviewers. A fork's screens are upstream's screens; it skips there.
+    if: github.repository == 'agentes-chat/agentes-chat'
     runs-on: ${{ vars.CI_RUNNER_LARGE || 'ubuntu-latest' }}
     timeout-minutes: 120
     steps:

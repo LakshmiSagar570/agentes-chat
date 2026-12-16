@@ -1,12 +1,12 @@
 /**
  * Stands a swarm up from one config file, and takes it down again.
  *
- *   bun run tools/swarm/provision.ts --config tools/swarm/swarm.config.json            # the plan, nothing written
- *   bun run tools/swarm/provision.ts --config tools/swarm/swarm.config.json --apply     # create what is missing
- *   bun run tools/swarm/provision.ts --config tools/swarm/swarm.config.json --teardown  # remove what it made
+ *   bun run apps/server/scripts/swarm/provision.ts --config apps/server/scripts/swarm/swarm.config.json            # the plan, nothing written
+ *   bun run apps/server/scripts/swarm/provision.ts --config apps/server/scripts/swarm/swarm.config.json --apply     # create what is missing
+ *   bun run apps/server/scripts/swarm/provision.ts --config apps/server/scripts/swarm/swarm.config.json --teardown  # remove what it made
  *
  * It runs where the app runs, against the app's own database, so it needs the app's `DATABASE_URL`: inside the
- * container, `docker compose exec agentes bun run tools/swarm/provision.ts …`, or from a checkout with the same
+ * container, `docker compose exec agentes bun run apps/server/scripts/swarm/provision.ts …`, or from a checkout with the same
  * `DATABASE_URL`. It creates agents, channels, memberships and routines through the engine's own functions, so the
  * workspace's permissions, handle rules, budgets and routine limits apply exactly as they do in the app, and every
  * change is in the audit log as the person named by `--actor`.
@@ -327,7 +327,7 @@ async function teardown(
 async function main() {
   const { values } = parseArgs({
     options: {
-      config: { type: "string", default: "tools/swarm/swarm.config.json" },
+      config: { type: "string", default: "apps/server/scripts/swarm/swarm.config.json" },
       org: { type: "string" },
       actor: { type: "string" },
       apply: { type: "boolean", default: false },
@@ -339,7 +339,7 @@ async function main() {
   const json = values.json === true;
   if (values.apply && values.teardown) throw new Error("pick one: --apply or --teardown");
 
-  const plan = loadPlan(values.config ?? "tools/swarm/swarm.config.json");
+  const plan = loadPlan(values.config ?? "apps/server/scripts/swarm/swarm.config.json");
   if (!json) printPlan(plan);
 
   if (!values.apply && !values.teardown) {
@@ -353,7 +353,7 @@ async function main() {
   if (!url) {
     throw new Error(
       "DATABASE_URL is not set: run this where the app runs, for example " +
-        "`docker compose exec agentes bun run tools/swarm/provision.ts --config tools/swarm/swarm.config.json --apply`," +
+        "`docker compose exec agentes bun run apps/server/scripts/swarm/provision.ts --config apps/server/scripts/swarm/swarm.config.json --apply`," +
         " or from a checkout with the app's DATABASE_URL in the environment.",
     );
   }

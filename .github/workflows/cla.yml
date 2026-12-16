@@ -17,9 +17,13 @@ name: CLA
 #
 # A pull request that was open before this workflow existed has no run of it. Adding the `cla` label starts
 # one: a comment can't, because its run belongs to main and leaves no check on the pull request.
+#
+# This fork runs no CLA. GitHub blocks `pull_request_target` on a public repository until the repository opts in
+# (Settings → Actions → General), and the agreement itself is the upstream's, with the people who contribute to
+# it: on a fork the bot would ask the fork's own owner to sign a CLA for their own pull requests. Upstream keeps
+# the trigger below; here it is gone, so no pull request of this fork gets a red "CLA: startup failure" check,
+# and the job's `if` skips a run started by hand.
 on:
-  pull_request_target:
-    types: [opened, reopened, synchronize, closed, labeled]
   issue_comment:
     types: [created]
 
@@ -42,12 +46,13 @@ jobs:
     # no runs behind. `contains` and not `==`, since the action itself accepts the sentence with a full stop or
     # a line break after it.
     if: >-
-      (github.event_name == 'pull_request_target'
+      github.repository == 'agentes-chat/agentes-chat'
+      && ((github.event_name == 'pull_request_target'
         && (github.event.action != 'labeled' || github.event.label.name == 'cla')
         && (github.event.action != 'closed' || github.event.pull_request.merged))
       || (github.event_name == 'issue_comment' && github.event.issue.pull_request
         && (contains(github.event.comment.body, 'recheck')
-          || contains(github.event.comment.body, 'I hereby sign the CLA')))
+          || contains(github.event.comment.body, 'I hereby sign the CLA'))))
     steps:
       # A branch of this repository can only be pushed by the team and its own agents, so their bots' commits
       # are the team's. A fork's pull request can come from anyone, whoever wrote its commits: one of this
