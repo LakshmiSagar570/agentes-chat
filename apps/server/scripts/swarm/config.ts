@@ -123,7 +123,12 @@ export interface SwarmPlan {
   monthlyCapUsd: number;
 }
 
-const fail = (message: string): never => {
+/**
+ * Refusing a config is how this parser ends a bad one. The type is on the const, not on the arrow: TypeScript only
+ * treats a call as unreachable-ending when the variable itself is annotated, and without that every `?? fail(...)`
+ * and `if (!isObject(x)) fail(...)` below leaves the value `unknown`.
+ */
+const fail: (message: string) => never = (message) => {
   throw new Error(message);
 };
 
