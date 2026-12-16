@@ -339,3 +339,10 @@ Two more Oracle specifics, since they cost an evening otherwise:
   reachable, both have to allow it. For the tailscale profile neither is needed.
 - An Always Free instance can be reclaimed when it looks idle. A nightly backup (`backup` profile, `S3_*` in `.env`)
   is the answer, not a hope.
+
+CI's image jobs were the fifth thing red on the fork: `Image (amd64)` and `Image (arm64)` failed on every push to
+`main` with `denied: permission_denied: The requested installation does not exist`, because the workflow pushed to
+`ghcr.io/agentes-chat/*`, upstream's namespace, which a fork's token cannot write to. Those three names now follow
+`github.repository_owner`, so upstream publishes exactly where it always did and a fork publishes to its own
+namespace instead of failing. A pull request never runs them (they are gated on a push), so only a push to `main`
+shows them green.
