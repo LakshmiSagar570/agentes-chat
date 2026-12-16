@@ -12,18 +12,24 @@ version: what to run, and what it touches.
 
 ```sh
 cp apps/server/scripts/swarm/swarm.config.example.json apps/server/scripts/swarm/swarm.config.json   # then edit it
+docker compose cp apps/server/scripts/swarm/swarm.config.json agentes:/tmp/swarm.config.json         # hand it to the container
 ```
 
-1. **The plan, nothing written.** Reads the config, prints the agents, channels, routines, times and the monthly cap.
+The container is read-only and carries the example, not the file you edited, so the copy is what puts the config where
+the script reads it. `/tmp` is a tmpfs: copy it in again after the `agentes` service restarts. These commands run in the
+fork's own image (`AGENTES_IMAGE`, see §14 of the runbook); upstream's published image has no `apps/server/scripts/`.
+
+1. **The plan, nothing written.** Reads the config, prints the agents, channels, routines, times and the monthly cap. It
+   never opens the database, so it needs no `DATABASE_URL`.
 
    ```sh
-   bun run apps/server/scripts/swarm/provision.ts --config apps/server/scripts/swarm/swarm.config.json
+   docker compose exec agentes bun run /app/apps/server/scripts/swarm/provision.ts --config /tmp/swarm.config.json
    ```
 
 2. **Create it.** Run inside the app's container, where `DATABASE_URL` is the app's database:
 
    ```sh
-   docker compose exec agentes bun run apps/server/scripts/swarm/provision.ts --config apps/server/scripts/swarm/swarm.config.json --apply
+   docker compose exec agentes bun run /app/apps/server/scripts/swarm/provision.ts --config /tmp/swarm.config.json --apply
    ```
 
    Running it again is safe: an agent whose handle exists is left alone, a channel whose name exists is reused, and a
@@ -33,7 +39,7 @@ cp apps/server/scripts/swarm/swarm.config.example.json apps/server/scripts/swarm
 3. **Take it down.**
 
    ```sh
-   docker compose exec agentes bun run apps/server/scripts/swarm/provision.ts --config apps/server/scripts/swarm/swarm.config.json --teardown
+   docker compose exec agentes bun run /app/apps/server/scripts/swarm/provision.ts --config /tmp/swarm.config.json --teardown
    ```
 
    Agents whose handle the config would make are deleted (their routines first), and the config's channels are
