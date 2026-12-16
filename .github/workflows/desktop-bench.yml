@@ -28,7 +28,10 @@ permissions:
 
 jobs:
   build:
-    if: ${{ !inputs.builds }}
+    # Upstream's own measurement: its desktop builds sign the updater with upstream's key (TAURI_SIGNING_PRIVATE_KEY),
+    # which a fork does not have, so the bundle step stops at "failed to decode secret key" there. Both this job and
+    # `seed` carry the guard, and `bench` needs them, so a fork skips the whole workflow and its run stays green.
+    if: github.repository == 'agentes-chat/agentes-chat' && !inputs.builds
     # The Desktop workflow's release jobs ask to write; with release = none nothing is written.
     permissions:
       contents: write
@@ -40,6 +43,7 @@ jobs:
   # The workspace, once for every system: what a person does through the server's API, the bulk of its messages
   # straight into its database (seed.ts).
   seed:
+    if: github.repository == 'agentes-chat/agentes-chat'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
