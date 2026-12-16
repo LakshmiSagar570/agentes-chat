@@ -360,3 +360,8 @@ CI's image jobs were the fifth thing red on the fork: `Image (amd64)` and `Image
 `github.repository_owner`, so upstream publishes exactly where it always did and a fork publishes to its own
 namespace instead of failing. A pull request never runs them (they are gated on a push), so only a push to `main`
 shows them green.
+
+A fork whose owner name carries capitals (this one: `LakshmiSagar570`) meets a second error on the way,
+`invalid reference format: repository name must be lowercase`, because a registry reference is lowercase-only.
+The names are therefore built in a `prepare` job that lowercases `github.repository_owner` once, and `build` and
+`publish` read them from its output rather than from the env at the top of the file.
