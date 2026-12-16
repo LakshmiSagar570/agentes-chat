@@ -198,10 +198,19 @@ One config file, one command, both in `apps/server/scripts/swarm/`:
 
 ```sh
 cp apps/server/scripts/swarm/swarm.config.example.json apps/server/scripts/swarm/swarm.config.json     # edit: mission, counts, models, caps
-docker compose exec agentes bun run apps/server/scripts/swarm/provision.ts --config apps/server/scripts/swarm/swarm.config.json          # the plan
-docker compose exec agentes bun run apps/server/scripts/swarm/provision.ts --config apps/server/scripts/swarm/swarm.config.json --apply  # create
-docker compose exec agentes bun run apps/server/scripts/swarm/provision.ts --config apps/server/scripts/swarm/swarm.config.json --teardown
+docker compose cp apps/server/scripts/swarm/swarm.config.json agentes:/tmp/swarm.config.json            # hand it to the container
+docker compose exec agentes bun run /app/apps/server/scripts/swarm/provision.ts --config /tmp/swarm.config.json            # the plan
+docker compose exec agentes bun run /app/apps/server/scripts/swarm/provision.ts --config /tmp/swarm.config.json --apply    # create
+docker compose exec agentes bun run /app/apps/server/scripts/swarm/provision.ts --config /tmp/swarm.config.json --teardown # remove
 ```
+
+The config is a file on the host, and the app's container is read-only with the example baked in, not the file he
+edits, so `docker compose cp` is what puts it where the script can read it. `/tmp` is the container's tmpfs: after a
+restart of the `agentes` service, copy it in again before the next run. The plan needs no `DATABASE_URL`; `--apply`
+and `--teardown` read it from the app's environment, which `docker compose exec` supplies.
+
+This runs in his fork's image. Upstream's published image does not contain `apps/server/scripts/swarm/`; §14 has the
+three lines of `.env` that point compose at the fork's own builds.
 
 - **Idempotent.** An agent whose handle exists is left alone, a channel whose name exists is reused, a routine with the
   same name on the same agent is not made twice. Running `--apply` again after a failure fixes what failed.
@@ -344,6 +353,22 @@ unset), written by the agents as they work: a four-month project at this size is
 tens of millions of tokens, so **under a dollar** for the whole run. Voyage AI and OpenAI are the other two
 providers the app speaks (`EMBEDDINGS_PROVIDER=voyage` with `VOYAGE_API_KEY`, or `openai` with OpenAI's own URL);
 either works the same way. Without any provider, search is full-text and everything else runs.
+
+### The images he pulls
+
+`docker-compose.yml` defaults every image to upstream's: `ghcr.io/agentes-chat/agentes:latest`. That image is not this
+code and does not contain `apps/server/scripts/swarm/`, so provisioning would fail there on a missing file. His fork
+builds and publishes its own on every push to `main`, for amd64 and arm64 both, under the tags `edge` and `sha-<commit>`
+(a fork has no `latest` tag; `edge` is the one that moves). Three lines in `.env`:
+
+```sh
+AGENTES_IMAGE=ghcr.io/lakshmisagar570/agentes:edge
+AGENTES_BACKUP_IMAGE=ghcr.io/lakshmisagar570/backup:edge
+AGENTES_SPEECH_IMAGE=ghcr.io/lakshmisagar570/speech:edge
+```
+
+The packages are public, so `docker compose pull` needs no `docker login`. Pin `sha-e1108f0…` instead of `edge` when he
+wants the build that passed CI on the day, rather than whatever `main` held last.
 
 Two more Oracle specifics, since they cost an evening otherwise:
 
