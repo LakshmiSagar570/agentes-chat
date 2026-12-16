@@ -5,6 +5,10 @@ agents, channels, their memberships, their routines, their budgets and their app
 functions, so the same rules the app applies apply here: handle rules, budget ceilings, routine limits, who may create
 an agent for whom, and an audit entry for every change.
 
+The swarm the example config builds takes one paragraph of an idea and turns it into a decided design and a working first
+version: a planner that writes the questions, scouts that find what is already known, architects that put up options, a
+builder per component, reviewers that reproduce the work, and writers that produce the proposal, the plan and the README.
+
 The design and the runbook are in [`docs/swarm-runbook.md`](../../docs/swarm-runbook.md). This file is the short
 version: what to run, and what it touches.
 
@@ -48,6 +52,36 @@ fork's own image (`AGENTES_IMAGE`, see §14 of the runbook); upstream's publishe
 
 `--json` prints the same as one object, for a script.
 
+## The six roles
+
+| Role | Count | What it does | Reports in |
+| --- | --- | --- | --- |
+| Planner | 1 | Turns the mission paragraph into the questions that need settling, posts one work order per question, keeps the board. Never writes prose. | `#swarm-plan` |
+| Scout | 12 | One order each: what is already known, every claim with an address and a date, where sources disagree, what nobody publishes. | `#swarm-research` |
+| Architect | 10 | One component each: two or three options with costs and tradeoffs, a recommendation, and what would falsify it. | `#swarm-design` |
+| Builder | 12 | Writes the code for the chosen option, runs it, reports the commands and the output. The only role that uses the computer. | `#swarm-build` |
+| Reviewer | 12 | Re-runs the build, opens the sources, recomputes the numbers, answers `pass`, `pass with notes` or `rejected`. | `#swarm-review` |
+| Writer | 3 | The proposal, the implementation plan, and the README of what runs, from passed cards only. | `#swarm-proposal` |
+
+Fifty in all. **The last channel a role lists is where it reports**; the planner's last channel is where work is handed
+out. That is a convention the templates rely on, so keep the order when you rename channels.
+
+## Six keys, one per role
+
+Each role can run on its own model, and so on its own key. A workspace's own endpoint (Settings › AI keys › Other
+provider, ADR 0146) gives a model the id `custom:<credentialId>:<model>`; put that in the role's `model`:
+
+```json
+"roles": [
+  { "key": "planner", "count": 1, "model": "custom:<planner-credential-id>:<model-id>" },
+  { "key": "scout", "count": 12, "model": "custom:<scout-credential-id>:<model-id>" }
+]
+```
+
+The example config ships with `"model": "auto"` in every role, which works when the workspace has one default key.
+Runbook §15 has the whole block for six keys, the endpoint setup, and the two traps: a model that will not call tools
+cannot run an agent, and an unpriced model records zero cost so the budget caps never bite.
+
 ## What it may touch
 
 - Agents whose handle is `<slug>-<role>` or `<slug>-<role>-01`, `-02`, … for the config's roles and counts.
@@ -64,7 +98,7 @@ the config is the truth.
 | Field | What it does |
 | --- | --- |
 | `swarm.slug` | The handle prefix of every agent. Two to sixteen characters, lower-case. |
-| `swarm.mission` | One sentence the agents read in their instructions. |
+| `swarm.mission` | One paragraph the agents read in their instructions. The pack's only per-project input, with the channel names. |
 | `swarm.timezone` | The zone every routine's times are in. |
 | `swarm.maxAgents` | Refuses a config that would make more agents than this (60 by default). |
 | `budget.perAgentUsd` | Each agent's monthly cap, unless its role sets one. |
@@ -72,10 +106,12 @@ the config is the truth.
 | `channels[]` | `key`, `name`, `topic`, `visibility`. A key is what roles and routines refer to. |
 | `roles[].count` | How many agents of this role: 1 to 40. |
 | `roles[].template` | A file under `roles/`; `{{swarmName}}`, `{{mission}}`, `{{roleTitle}}`, `{{handle}}`, `{{index}}`, `{{count}}`, `{{channels}}`, `{{sources}}`, `{{timezone}}` are filled in. |
-| `roles[].channels` | The channels it works in, by key. It answers without being mentioned only when `autoReply` is true. |
+| `roles[].model` | A model id from the workspace's catalog, a `custom:<credentialId>:<model>` id, or `auto`. Defaults to `defaults.model`. |
+| `roles[].budgetUsd` | This role's monthly cap per agent, over `budget.perAgentUsd`. |
+| `roles[].channels` | The channels it works in, by key. The last one is where it reports. It answers without being mentioned only when `autoReply` is true. |
 | `roles[].autonomy` | `costly` (`ask`/`go`), `never` (`pr`, `install`, `long`), `maxUnrequested`, `maxPrsPerHour`, `callAgents` (`all`/`some`/`none`). Defaults are the careful ones: ask, call nobody. |
-| `roles[].routines[]` | A scheduled job: `name`, `prompt`, `channel`, `rule` (`freq`, `times`, `byWeekday`), `access` (`read`/`act`), `report` (`when_new`/`always`), and `staggerMinutes`, which shifts each later agent of the role so twenty agents don't fire together. |
+| `roles[].routines[]` | A scheduled job: `name`, `prompt`, `channel`, `rule` (`freq`, `times`, `byWeekday`), `access` (`read`/`act`), `report` (`when_new`/`always`), and `staggerMinutes`, which shifts each later agent of the role so twelve agents don't fire together. |
 | `routinesPaused` | Creates every routine paused: a rehearsal where nothing fires on its own. |
 
-`provision.test.ts` checks a config without a database: handles, stagger, budget arithmetic, and the refusals. Run it
-with `bun test apps/server/scripts/swarm`.
+`provision.test.ts` checks a config without a database: handles, stagger, budget arithmetic, the role counts of the
+example, and the refusals. Run it with `bun test apps/server/scripts/swarm`.
