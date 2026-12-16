@@ -2,8 +2,8 @@
   "version": 1,
   "swarm": {
     "slug": "swarm",
-    "name": "Research swarm",
-    "mission": "Read a project's material, extract what it says, check every claim against its source, and give the person one brief they can trust.",
+    "name": "Project swarm",
+    "mission": "Turn one paragraph of an idea into a decided design and a working first version, with the weak options killed before a person reads them.",
     "timezone": "Asia/Kolkata",
     "group": "Swarm",
     "maxAgents": 60
@@ -17,28 +17,54 @@
     "perAgentUsd": 3,
     "totalUsd": 200
   },
+  "routinesPaused": true,
   "channels": [
-    { "key": "plan", "name": "swarm-plan", "topic": "Work orders, the board, and what is blocked" },
-    { "key": "sources", "name": "swarm-sources", "topic": "What the readers found, one thread per source" },
-    { "key": "work", "name": "swarm-work", "topic": "Extraction and its threads" },
-    { "key": "checks", "name": "swarm-checks", "topic": "Check verdicts, one thread per card" },
-    { "key": "brief", "name": "swarm-brief", "topic": "The document the person reads" }
+    {
+      "key": "plan",
+      "name": "swarm-plan",
+      "topic": "The questions that need settling, one work order each, and the board"
+    },
+    {
+      "key": "research",
+      "name": "swarm-research",
+      "topic": "What is already known, one thread per question, with sources and dates"
+    },
+    {
+      "key": "design",
+      "name": "swarm-design",
+      "topic": "Options, their tradeoffs, and the decision taken"
+    },
+    {
+      "key": "build",
+      "name": "swarm-build",
+      "topic": "What the builders wrote, how to run it, and what it printed"
+    },
+    {
+      "key": "review",
+      "name": "swarm-review",
+      "topic": "What reproduced, what did not, and why"
+    },
+    {
+      "key": "proposal",
+      "name": "swarm-proposal",
+      "topic": "The proposal, the implementation plan, and the README of what runs"
+    }
   ],
   "roles": [
     {
       "key": "planner",
       "title": "Planner",
-      "template": "planner.md",
       "count": 1,
-      "budgetUsd": 10,
+      "template": "planner.md",
       "model": "auto",
-      "channels": ["plan", "work", "brief"],
+      "channels": ["research", "design", "build", "review", "proposal", "plan"],
       "autoReply": true,
-      "autonomy": { "costly": "ask", "maxUnrequested": 4, "maxPrsPerHour": 0, "callAgents": "all" },
+      "budgetUsd": 8,
+      "autonomy": { "maxUnrequested": 1 },
       "routines": [
         {
-          "name": "Morning board",
-          "prompt": "Post today's board in #swarm-plan: every open order with its state, what came back since yesterday, and the next batch of at most ten orders. Do not start more than ten.",
+          "name": "Board check",
+          "prompt": "Read the board and the channels since your last check. Post the next work order for whatever the mission still needs, name what is blocked and who it waits on, and if nothing is open, post the handover to the writers.",
           "channel": "plan",
           "rule": { "freq": "daily", "times": ["09:00"] },
           "access": "read",
@@ -48,89 +74,65 @@
       ]
     },
     {
-      "key": "reader",
-      "title": "Reader",
-      "template": "reader.md",
-      "count": 21,
-      "budgetUsd": 3,
+      "key": "scout",
+      "title": "Scout",
+      "count": 12,
+      "template": "scout.md",
       "model": "auto",
-      "channels": ["sources", "work"],
-      "autoReply": false,
-      "autonomy": {
-        "costly": "ask",
-        "never": ["pr", "install"],
-        "maxUnrequested": 1,
-        "maxPrsPerHour": 0,
-        "callAgents": "none"
-      },
-      "sources": [
-        "the project folder the planner names in the order",
-        "the Drive folder the person shares for this run",
-        "the repository the order links"
-      ],
+      "channels": ["plan", "research"],
+      "budgetUsd": 2,
+      "autonomy": { "maxUnrequested": 1 },
       "routines": [
         {
-          "name": "Source sweep",
-          "prompt": "Sweep the slice you were given and post one return card in #swarm-sources. If nothing in your slice changed since your last card, say so in one line and stop.",
-          "channel": "sources",
-          "rule": { "freq": "daily", "times": ["09:20"] },
+          "name": "Sweep",
+          "prompt": "Take the oldest open question on the board that no scout has answered, and answer it in your channel with sources and dates. If there is none, post nothing.",
+          "channel": "research",
+          "rule": { "freq": "daily", "times": ["09:30"] },
           "access": "read",
           "report": "when_new",
-          "staggerMinutes": 3
+          "staggerMinutes": 2
         }
       ]
     },
     {
-      "key": "extractor",
-      "title": "Extractor",
-      "template": "extractor.md",
-      "count": 18,
+      "key": "architect",
+      "title": "Architect",
+      "count": 10,
+      "template": "architect.md",
+      "model": "auto",
+      "channels": ["plan", "research", "design"],
       "budgetUsd": 3,
-      "model": "auto",
-      "channels": ["work"],
-      "autoReply": false,
-      "autonomy": {
-        "costly": "ask",
-        "never": ["pr", "install"],
-        "maxUnrequested": 1,
-        "maxPrsPerHour": 0,
-        "callAgents": "none"
-      }
+      "autonomy": { "maxUnrequested": 1 }
     },
     {
-      "key": "checker",
-      "title": "Checker",
-      "template": "checker.md",
-      "count": 8,
+      "key": "builder",
+      "title": "Builder",
+      "count": 12,
+      "template": "builder.md",
+      "model": "auto",
+      "channels": ["plan", "design", "review", "build"],
       "budgetUsd": 4,
-      "model": "auto",
-      "channels": ["checks", "work"],
-      "autoReply": false,
-      "autonomy": {
-        "costly": "ask",
-        "never": ["pr", "install"],
-        "maxUnrequested": 2,
-        "maxPrsPerHour": 0,
-        "callAgents": "none"
-      }
+      "autonomy": { "maxUnrequested": 1, "never": ["pr", "install"] }
     },
     {
-      "key": "synth",
-      "title": "Synthesizer",
-      "template": "synthesizer.md",
-      "count": 2,
-      "budgetUsd": 8,
+      "key": "reviewer",
+      "title": "Reviewer",
+      "count": 12,
+      "template": "reviewer.md",
       "model": "auto",
-      "channels": ["brief", "checks"],
-      "autoReply": false,
-      "autonomy": {
-        "costly": "ask",
-        "never": ["pr", "install"],
-        "maxUnrequested": 2,
-        "maxPrsPerHour": 0,
-        "callAgents": "none"
-      }
+      "channels": ["plan", "build", "review"],
+      "budgetUsd": 3,
+      "autonomy": { "maxUnrequested": 1 }
+    },
+    {
+      "key": "writer",
+      "title": "Writer",
+      "count": 3,
+      "template": "writer.md",
+      "model": "auto",
+      "channels": ["plan", "research", "design", "build", "review", "proposal"],
+      "budgetUsd": 6,
+      "autonomy": { "maxUnrequested": 1 }
     }
-  ],
-  "routinesPaused": true
+  ]
 }
