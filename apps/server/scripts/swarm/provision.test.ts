@@ -3,7 +3,7 @@ import { addMinutes, loadPlan, parseConfig, type RoleSpec, type RoutineSpec, ren
 
 const templates: Record<string, string> = {
   "planner.md": "# {{roleTitle}}\n{{mission}}\n{{channels}}\n{{sources}}",
-  "reader.md": "# {{roleTitle}} {{index}}/{{count}} ({{handle}})\n{{mission}}\n{{sources}}",
+  "scout.md": "# {{roleTitle}} {{index}}/{{count}} ({{handle}})\n{{mission}}\n{{sources}}",
 };
 
 const read = (file: string) => templates[file] ?? "";
@@ -45,9 +45,9 @@ describe("a swarm config", () => {
         roles: [
           role({ routines: [routine({ staggerMinutes: 5 })] }),
           role({
-            key: "reader",
-            title: "Reader",
-            template: "reader.md",
+            key: "scout",
+            title: "Scout",
+            template: "scout.md",
             count: 3,
             sources: ["folder a"],
             routines: [routine({ staggerMinutes: 10 })],
@@ -58,14 +58,14 @@ describe("a swarm config", () => {
     );
     expect(plan.agents.map((agent) => agent.handle)).toEqual([
       "swarm-planner",
-      "swarm-reader-01",
-      "swarm-reader-02",
-      "swarm-reader-03",
+      "swarm-scout-01",
+      "swarm-scout-02",
+      "swarm-scout-03",
     ]);
     expect(plan.agents[1]?.routines[0]?.rule.times).toEqual(["09:20"]);
     expect(plan.agents[2]?.routines[0]?.rule.times).toEqual(["09:30"]);
     expect(plan.agents[3]?.routines[0]?.rule.times).toEqual(["09:40"]);
-    expect(plan.agents[1]?.instructions).toContain("Reader 1/3 (swarm-reader-01)");
+    expect(plan.agents[1]?.instructions).toContain("Scout 1/3 (swarm-scout-01)");
     expect(plan.agents[1]?.instructions).toContain("- folder a");
     expect(plan.monthlyCapUsd).toBe(12);
   });
@@ -73,16 +73,16 @@ describe("a swarm config", () => {
   test("a worker asks before costly work and may call nobody", () => {
     const plan = parseConfig(
       config({
-        roles: [role(), role({ key: "reader", title: "Reader", template: "reader.md", count: 2, autoReply: false })],
+        roles: [role(), role({ key: "scout", title: "Scout", template: "scout.md", count: 2, autoReply: false })],
       }),
       read,
     );
-    const reader = plan.agents[1];
-    expect(reader?.autonomyBrakes.costly).toBe("ask");
-    expect(reader?.autonomyBrakes.callAgents).toBe("none");
-    expect(reader?.autonomyBrakes.project).toBe("swarm");
-    expect(reader?.autoReply).toBe(false);
-    expect(reader?.approvalsLevel).toBe("risky");
+    const scout = plan.agents[1];
+    expect(scout?.autonomyBrakes.costly).toBe("ask");
+    expect(scout?.autonomyBrakes.callAgents).toBe("none");
+    expect(scout?.autonomyBrakes.project).toBe("swarm");
+    expect(scout?.autoReply).toBe(false);
+    expect(scout?.approvalsLevel).toBe("risky");
   });
 
   test("refuses what the engine would refuse", () => {
@@ -120,8 +120,14 @@ describe("a swarm config", () => {
   test("the example config beside this test is a valid one", () => {
     const plan = loadPlan(new URL("./swarm.config.example.json", import.meta.url).pathname);
     expect(plan.agents.length).toBe(50);
-    expect(plan.agents.filter((agent) => agent.roleKey === "reader").length).toBe(21);
-    expect(plan.monthlyCapUsd).toBe(175);
+    const counts = Object.fromEntries(
+      ["planner", "scout", "architect", "builder", "reviewer", "writer"].map((key) => [
+        key,
+        plan.agents.filter((agent) => agent.roleKey === key).length,
+      ]),
+    );
+    expect(counts).toEqual({ planner: 1, scout: 12, architect: 10, builder: 12, reviewer: 12, writer: 3 });
+    expect(plan.monthlyCapUsd).toBe(164);
     expect(plan.config.routinesPaused).toBe(true);
     for (const agent of plan.agents) expect(agent.instructions).not.toContain("{{");
   });
