@@ -178,9 +178,10 @@ Ordered by how soon you will hit it on a 4 GB, 2 vCPU box.
 
 ## 8. Cost, with the arithmetic
 
-Every model call is budgeted and recorded per agent. The catalog's prices are in nano-USD per token
-(`packages/providers/src/catalog.ts`), so a run's cost is `tokens_in × price_in + tokens_out × price_out`, in
-billionths of a dollar.
+On NVIDIA's free endpoints the model cost of this swarm is **$0.00**, and the arithmetic below is what a paid
+provider would cost if a role ever moves to one. Every model call is budgeted and recorded per agent either way. The
+catalog's prices are in nano-USD per token (`packages/providers/src/catalog.ts`), so a run's cost is
+`tokens_in × price_in + tokens_out × price_out`, in billionths of a dollar.
 
 | Model | Per million in | Per million out |
 | --- | --- | --- |
@@ -324,8 +325,8 @@ Budget an hour on day one for signing the workspace into the accounts you actual
 - **It does not deduplicate across cards.** Two scouts on overlapping questions will report the same paper twice. One
   thread per question, and the writer's "what is not settled" list, are the mitigation.
 - **It does not give you fifty parallel computer users.** The shared computer serves one turn at a time (§7).
-- **It does not make fifty agents cheap.** §8 is the arithmetic; the caps are the only thing between you and the bill,
-  and on unpriced endpoint models even those do not bite (§15).
+- **It does not make fifty agents cheap on a paid provider.** §8 is that arithmetic. On NVIDIA's free endpoints the
+  model cost is zero (§15); what you spend there is the machine and the waiting, not the tokens.
 - **It does not invent the idea.** The mission paragraph is the input. A vague paragraph gives vague orders, and the
   swarm will happily build the wrong thing carefully.
 - **It has not been run against a live instance.** The config parsing, the plan, the refusals and the stagger are
@@ -428,6 +429,17 @@ workspace:
   Completions or Anthropic's Messages API. This is the path for NVIDIA's Nemotron, a gateway, or a model the catalog
   does not carry, and it needs no code change.
 
+### NVIDIA's endpoints, which are free to call
+
+build.nvidia.com issues an API key and serves OpenAI-compatible Chat Completions at
+`https://integrate.api.nvidia.com/v1`, and its hosted models are **free to call**. That is the cheapest way to run this
+swarm: the model calls cost nothing and the only bill is the machine it runs on. The trade is rate limiting, covered
+below, and it is a real constraint at fifty agents rather than a footnote.
+
+One key per role (six keys) spreads that limit across six buckets instead of one, and the pack is already shaped to
+survive it: routines paused until a person resumes them, staggered routine times, one unrequested run per agent, and a
+planner that hands out orders in batches.
+
 ### Adding an endpoint
 
 Settings › AI keys › **Other provider** (pt-BR "Outro provedor"), API style OpenAI, then:
@@ -488,18 +500,32 @@ offers.
 - **Endpoint models are kept out of routing, the judge and summaries**, because those need a model that follows a JSON
   schema. With the endpoint as the workspace's only key, those fall back to the server's plain rules. One small catalog
   key (a Haiku, or a cheap OpenAI model) keeps them at full quality for cents.
-- **Unpriced models cost nothing on paper.** Prices are per million tokens, optional, and an unpriced model's calls are
-  recorded with their tokens at **zero cost**, so no budget limits them. Free keys are free; fill in prices anyway if you
-  ever want the caps to mean something, and remember the meter reads $0.00 either way.
-- **Free tiers are rate limited.** A free key gives a handful of requests a minute and a daily cap. Six keys, one per
-  role, is the first half of the answer; the second half is not asking them all at once:
+- **Unpriced models cost nothing on paper, and on a free endpoint that is correct.** Prices are per million tokens,
+  optional, and an unpriced model's calls are recorded with their tokens at **zero cost**, so no budget limits them. On
+  NVIDIA's free endpoints that is exactly right: the meter reads $0.00 because the bill is $0.00. Fill prices in only if
+  a role moves to a paid provider, and remember that until you do, the monthly caps are decoration, not a brake.
 
-  | Knob | Where | For a free-tier swarm |
-  | --- | --- | --- |
-  | `OUTBOX_MAX_IN_FLIGHT` | `.env` (default 48) | 6 to 10: at most that many agent runs at once in the process |
-  | `OUTBOX_MAX_IN_FLIGHT_CEILING` | `.env` | Set it equal to `OUTBOX_MAX_IN_FLIGHT` so a burst cannot grow the slots |
-  | `staggerMinutes` | `roles[].routines[]` | Already set: the twelve scouts fire two minutes apart, 09:30 to 09:52 |
-  | `maxUnrequested` | `roles[].autonomy` | 1 everywhere: one run of its own at a time per agent |
+### When the provider throttles
 
-  With that, a batch of ten orders takes minutes to hours depending on the keys, not seconds. It still finishes; it
-  finishes slowly, and the board says what is waiting.
+A free key is a rate limit with a model behind it: a handful of requests a minute, and a daily allowance that a busy
+batch can eat. The engine treats a `429` as transient rather than fatal — the call raises a retryable provider error, the
+job goes back to the queue with backoff and up to eight attempts — so a throttled swarm slows down instead of dying. What
+it cannot do is make fifty agents fit through one small pipe, so the pack is shaped to stay under it:
+
+| Knob | Where | For a free-endpoint swarm |
+| --- | --- | --- |
+| `OUTBOX_MAX_IN_FLIGHT` | `.env` (default 48) | 6 to 10: at most that many agent runs at once in the process |
+| `OUTBOX_MAX_IN_FLIGHT_CEILING` | `.env` | Set it equal to `OUTBOX_MAX_IN_FLIGHT` so a burst cannot grow the slots |
+| `staggerMinutes` | `roles[].routines[]` | Already set: the twelve scouts fire two minutes apart, 09:30 to 09:52 |
+| `maxUnrequested` | `roles[].autonomy` | 1 everywhere: one run of its own at a time per agent |
+| orders per batch | the planner's instructions | Ten, then wait for ten cards. Not fifty at once |
+
+What graceful degradation looks like in practice, so nobody mistakes it for a bug:
+
+- A run that is throttled mid-way ends with what it has and says in its channel that it was cut short; the planner
+  re-issues that one order later rather than the whole batch.
+- The board fills up with orders waiting rather than with failures. That is the queue doing its job at this size.
+- A day's allowance can be gone by mid-afternoon. Then the swarm stops until it resets, which is the honest behaviour
+  for a free tier: nothing is lost, the board says what is open.
+- If a role's key runs dry while others have room, only that role stalls. Six keys, one per role, is what keeps a
+  throttled scout from stopping the builders.
